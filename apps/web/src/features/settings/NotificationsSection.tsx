@@ -91,7 +91,7 @@ export function NotificationsSection() {
         <Row
           title={
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={prefs.desktop} onChange={(e) => save.mutate({ desktop: e.target.checked })} className="size-4 accent-[var(--accent)]" />
+              <input type="checkbox" role="switch" checked={prefs.desktop} onChange={(e) => save.mutate({ desktop: e.target.checked })} className="size-4 accent-[var(--accent)]" />
               Desktop notifications
             </label>
           }
@@ -189,6 +189,7 @@ export function NotificationsSection() {
           <label className="flex items-center gap-2 text-[13px] font-semibold">
             <input
               type="checkbox"
+              role="switch"
               checked={quietOn}
               onChange={(e) => save.mutate(e.target.checked ? { quietStart: 23 * 60, quietEnd: 7 * 60 } : { quietStart: null, quietEnd: null })}
               className="size-4 accent-[var(--accent)]"

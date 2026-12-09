@@ -77,7 +77,7 @@ export function PoliciesCard({ ws }: { ws: WorkspaceDetailDto }) {
           return (
             <li key={c.id} className="flex flex-col gap-2 border-t border-line-soft py-3 first:border-t-0 first:pt-0">
               <div className="flex flex-wrap items-center gap-2.5">
-                <Tile text={look.short} palette={look.palette} size={30} />
+                <Tile text={look.short} palette={look.palette} mark={look.mark} size={30} />
                 <span className="flex min-w-[160px] flex-1 flex-col">
                   <span className="text-[13px] font-semibold">{c.name}</span>
                   <span className="text-xs text-muted">Used by {c.roles.join(", ")}</span>

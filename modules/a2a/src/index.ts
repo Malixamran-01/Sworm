@@ -242,6 +242,8 @@ export default defineModule({
               ...(input.skill ? { skill: input.skill } : {}),
               // So the agent's own telemetry joins the task's trace.
               traceparent: call.call.trace.traceparent,
+              // The task's own tools and knowledge, for this run only.
+              ...(call.call.gateway ? { conclaveGateway: call.call.gateway } : {}),
             };
             const { task, direct } = await send(input.text, input.data, {}, metadata, call.signal);
             if (task) return { externalRunId: task.id, state: { ...(task.contextId ? { contextId: task.contextId } : {}) } };

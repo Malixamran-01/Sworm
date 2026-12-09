@@ -28,5 +28,11 @@ export function hookRoutes(app: FastifyInstance, conclave: Conclave): void {
       if (!accepted) throw new ConclaveError(404, "Unknown callback", "This callback URL is not valid, or its step has already finished.");
       return reply.code(202).send({ accepted: true });
     });
+    // A webhook trigger (SRS 4.11): the token in the path is the credential. The body becomes {{payload}} in the brief.
+    scope.post("/v1/hooks/triggers/:token", { config: { guard: { auth: "public" } }, bodyLimit: 256 * 1024 }, async (req, reply) => {
+      limiter.check(`trigger:${req.ip}`);
+      const started = await conclave.triggers.fireWebhook(param("token")(req) ?? "", req.body ?? null);
+      return reply.code(202).send({ accepted: true, taskId: started.runId });
+    });
   });
 }

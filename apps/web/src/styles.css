@@ -1,147 +1,163 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
-@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
 /*
- * Conclave design tokens, taken from the v2 UI mockups.
- * Light is the reference theme; dark is derived from it.
+ * Conclave design tokens. Dark (jet black and navy) is the reference theme; light mirrors it.
+ * Surfaces stay neutral, navy marks the one action that moves work forward, and colour that means
+ * something (waiting, failed, done) is used for small marks and text only. See CLAUDE.md.
  * Fonts are bundled so a self-hosted instance makes no outside requests (SRS 2.4).
  */
 :root,
-:root[data-theme="light"] {
-  --bg: #f6f5f2;
-  --surface: #ffffff;
-  --surface-2: #faf9f7;
-  --sunken: #f6f5f2;
-  --line: #e4e2dc;
-  --line-soft: #efede8;
-  --line-strong: #d6d3cc;
-  --line-dashed: #b8b5ae;
-  --ink: #18191b;
-  --ink-2: #3a3c41;
-  --muted: #5c5f66;
-
-  --accent: #2e5bff;
-  --accent-ink: #1e44cc;
-  --accent-hover: #142f8f;
-  --accent-soft: #eef1ff;
-  --accent-tint: #e8edff;
-  --selected: #f4f6ff;
-  --selected-2: #f8f9ff;
-  --on-accent: #ffffff;
-  --inverse: #18191b;
-  --on-inverse: #ffffff;
-
-  --good: #1f7a4c;
-  --good-soft: #e3f3ea;
-  --warn-ink: #8a5a00;
-  --warn-soft: #fff3d6;
-  --warn-line: #f2c46d;
-  --warn-strong: #d99a1e;
-  --warn-row: #fff8e8;
-  --bad: #b42318;
-  --bad-soft: #fdecea;
-  --bad-line: #f0a39b;
-  --alert: #c4320a;
-
-  /* Letter tiles for workspaces, roles and connections. */
-  --tile-blue-bg: #e8edff;
-  --tile-blue-fg: #1e44cc;
-  --tile-green-bg: #e3f3ea;
-  --tile-green-fg: #1f7a4c;
-  --tile-teal-bg: #dff2f4;
-  --tile-teal-fg: #146b75;
-  --tile-amber-bg: #f7e9d2;
-  --tile-amber-fg: #8a5a00;
-  --tile-grey-bg: #efede8;
-  --tile-grey-fg: #3a3c41;
-  --tile-peach-bg: #f7e3da;
-  --tile-peach-fg: #8f3b1b;
-  --tile-mint-bg: #ddf1e6;
-  --tile-mint-fg: #1f6b45;
-  --tile-sky-bg: #e1eafb;
-  --tile-sky-fg: #2a4f9e;
-  --tile-violet-bg: #f1e3f6;
-  --tile-violet-fg: #7a2e8e;
-
-  /* Chart series, in fixed order: a validated categorical set, stepped per theme. */
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
-  --series-4: #eda100;
-  --series-5: #e87ba4;
-  --series-6: #008300;
-  --series-none: #b8b5ae;
-
-  --focus: #2e5bff;
-  color-scheme: light;
-}
-
 :root[data-theme="dark"] {
-  --bg: #121315;
-  --surface: #1a1b1e;
-  --surface-2: #1f2023;
-  --sunken: #16171a;
-  --line: #2c2e33;
-  --line-soft: #24262a;
-  --line-strong: #3a3d43;
-  --line-dashed: #4d5057;
-  --ink: #ecedef;
-  --ink-2: #c9cbd0;
-  --muted: #9a9da5;
+  --bg: #0b0b0c;
+  --surface: #111113;
+  --surface-2: #141416;
+  --raised: #18181b;
+  --raised-2: #1e1e22;
+  --sunken: #070708;
+  --line: rgba(237, 237, 237, 0.08);
+  --line-soft: rgba(237, 237, 237, 0.06);
+  --line-strong: rgba(237, 237, 237, 0.14);
+  --line-dashed: rgba(237, 237, 237, 0.24);
+  --ink: #ededed;
+  --ink-2: #a1a1a6;
+  --muted: #85858b;
 
-  --accent: #5b7cff;
-  --accent-ink: #a9bbff;
-  --accent-hover: #c7d3ff;
-  --accent-soft: #1d2645;
-  --accent-tint: #222c52;
-  --selected: #1a2140;
-  --selected-2: #191f36;
-  --on-accent: #0b1233;
-  --inverse: #ecedef;
-  --on-inverse: #121315;
+  --accent: #1d3a8a;
+  --accent-ink: #9db4f0;
+  --accent-hover: #c3d2f7;
+  --accent-fill-hover: #24479f;
+  --accent-soft: #0f1b3d;
+  --accent-tint: #142554;
+  --accent-line: #22345f;
+  --chart: #3a62c8;
+  --selected: #0f1b3d;
+  --selected-2: #0d1730;
+  --on-accent: #ffffff;
+  --inverse: #ededed;
+  --on-inverse: #0b0b0c;
 
   --good: #4cc38a;
-  --good-soft: #15301f;
-  --warn-ink: #f2c46d;
-  --warn-soft: #3a2c10;
-  --warn-line: #6e5420;
-  --warn-strong: #d99a1e;
-  --warn-row: #2a2210;
-  --bad: #ff8a80;
-  --bad-soft: #3a1b19;
-  --bad-line: #6e2d28;
-  --alert: #e5533a;
+  --good-soft: rgba(76, 195, 138, 0.12);
+  --warn-ink: #d9a441;
+  --warn-soft: rgba(217, 164, 65, 0.12);
+  --warn-line: rgba(217, 164, 65, 0.35);
+  --warn-strong: #d9a441;
+  --warn-row: rgba(217, 164, 65, 0.06);
+  --bad: #e5484d;
+  --bad-soft: rgba(229, 72, 77, 0.12);
+  --bad-line: rgba(229, 72, 77, 0.35);
+  --alert: #e5484d;
+  --loop: #8e7cc3;
 
-  --tile-blue-bg: #222c52;
-  --tile-blue-fg: #a9bbff;
-  --tile-green-bg: #15301f;
-  --tile-green-fg: #7fd8a8;
-  --tile-teal-bg: #13302f;
-  --tile-teal-fg: #7fd3d9;
-  --tile-amber-bg: #3a2c10;
-  --tile-amber-fg: #f2c46d;
-  --tile-grey-bg: #2a2c30;
-  --tile-grey-fg: #c9cbd0;
-  --tile-peach-bg: #3a2219;
-  --tile-peach-fg: #f0a98a;
-  --tile-mint-bg: #163024;
-  --tile-mint-fg: #8fd9b0;
-  --tile-sky-bg: #1c2a45;
-  --tile-sky-fg: #9db8f0;
-  --tile-violet-bg: #2f1f38;
-  --tile-violet-fg: #d7a6e6;
+  /* Letter tiles: one quiet surface; the letter carries a muted tint. */
+  --tile-blue-bg: #18181b;
+  --tile-blue-fg: #9db4f0;
+  --tile-green-bg: #18181b;
+  --tile-green-fg: #7fc4a0;
+  --tile-teal-bg: #18181b;
+  --tile-teal-fg: #7fbfc4;
+  --tile-amber-bg: #18181b;
+  --tile-amber-fg: #d9b26e;
+  --tile-grey-bg: #18181b;
+  --tile-grey-fg: #a1a1a6;
+  --tile-peach-bg: #18181b;
+  --tile-peach-fg: #d9a088;
+  --tile-mint-bg: #18181b;
+  --tile-mint-fg: #8fc9a8;
+  --tile-sky-bg: #18181b;
+  --tile-sky-fg: #9db4f0;
+  --tile-violet-bg: #18181b;
+  --tile-violet-fg: #b8a6d9;
 
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --series-4: #c98500;
-  --series-5: #d55181;
-  --series-6: #008300;
-  --series-none: #4d5057;
+  /* Chart series: navy leads; the rest step through quiet, distinct hues. */
+  --series-1: #3a62c8;
+  --series-2: #c98a3a;
+  --series-3: #3f9a72;
+  --series-4: #8e7cc3;
+  --series-5: #b5677f;
+  --series-6: #6b8f9e;
+  --series-none: #3a3a40;
 
-  --focus: #7c95ff;
+  --focus: #9db4f0;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-2: #f7f7f8;
+  --raised: #f4f4f5;
+  --raised-2: #ececee;
+  --sunken: #f4f4f5;
+  --line: rgba(23, 23, 23, 0.08);
+  --line-soft: rgba(23, 23, 23, 0.06);
+  --line-strong: rgba(23, 23, 23, 0.16);
+  --line-dashed: rgba(23, 23, 23, 0.28);
+  --ink: #171717;
+  --ink-2: #525252;
+  --muted: #6b6b70;
+
+  --accent: #1d3a8a;
+  --accent-ink: #1d3a8a;
+  --accent-hover: #142a66;
+  --accent-fill-hover: #24479f;
+  --accent-soft: #eef2fb;
+  --accent-tint: #e2e9f8;
+  --accent-line: #c5d2ef;
+  --chart: #2f55b8;
+  --selected: #eef2fb;
+  --selected-2: #f5f7fc;
+  --on-accent: #ffffff;
+  --inverse: #171717;
+  --on-inverse: #ffffff;
+
+  --good: #15803d;
+  --good-soft: rgba(21, 128, 61, 0.1);
+  --warn-ink: #8a5a00;
+  --warn-soft: rgba(217, 154, 30, 0.14);
+  --warn-line: rgba(217, 154, 30, 0.45);
+  --warn-strong: #b7791f;
+  --warn-row: rgba(217, 154, 30, 0.07);
+  --bad: #c42b2b;
+  --bad-soft: rgba(196, 43, 43, 0.08);
+  --bad-line: rgba(196, 43, 43, 0.35);
+  --alert: #c42b2b;
+  --loop: #6b56a8;
+
+  --tile-blue-bg: #f4f4f5;
+  --tile-blue-fg: #1d3a8a;
+  --tile-green-bg: #f4f4f5;
+  --tile-green-fg: #1f6b45;
+  --tile-teal-bg: #f4f4f5;
+  --tile-teal-fg: #146b75;
+  --tile-amber-bg: #f4f4f5;
+  --tile-amber-fg: #8a5a00;
+  --tile-grey-bg: #f4f4f5;
+  --tile-grey-fg: #525252;
+  --tile-peach-bg: #f4f4f5;
+  --tile-peach-fg: #8f3b1b;
+  --tile-mint-bg: #f4f4f5;
+  --tile-mint-fg: #1f6b45;
+  --tile-sky-bg: #f4f4f5;
+  --tile-sky-fg: #2a4f9e;
+  --tile-violet-bg: #f4f4f5;
+  --tile-violet-fg: #6b3a8e;
+
+  --series-1: #2f55b8;
+  --series-2: #b7791f;
+  --series-3: #2f8a62;
+  --series-4: #6b56a8;
+  --series-5: #a8506c;
+  --series-6: #4f7584;
+  --series-none: #d4d4d8;
+
+  --focus: #1d3a8a;
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.08);
+  color-scheme: light;
 }
 
 @theme inline {
@@ -177,8 +193,21 @@
   --color-bad-soft: var(--bad-soft);
   --color-bad-line: var(--bad-line);
   --color-alert: var(--alert);
-  --font-sans: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  --color-raised: var(--raised);
+  --color-raised-2: var(--raised-2);
+  --color-accent-fill-hover: var(--accent-fill-hover);
+  --color-accent-line: var(--accent-line);
+  --color-chart: var(--chart);
+  --color-loop: var(--loop);
+  --font-sans: "Geist Variable", Geist, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  /* Weights stay at 400 and 500, with 600 for rare emphasis, whatever older markup asks for. */
+  --font-weight-semibold: 500;
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+  --ease-out: var(--ease);
+  --default-transition-timing-function: var(--ease);
+  --default-transition-duration: 150ms;
 }
 
 /* Base styles live in the base layer so Tailwind utilities can override them. */
@@ -197,7 +226,6 @@
     font-size: 14px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
-    font-feature-settings: "cv11", "ss01";
   }
 
   a {
@@ -210,7 +238,17 @@
   :focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
-    border-radius: 6px;
+  }
+
+  /* Money, counts, ids and times line up in columns. */
+  .font-mono,
+  code,
+  kbd {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: var(--accent-tint);
   }
 }
 
@@ -226,8 +264,126 @@
 .output-text {
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 13.5px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* Model output drawn from Markdown: quiet headings, tight lists, mono code. */
+.prose-text {
+  white-space: normal;
+  word-break: break-word;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
+}
+.prose-text > * {
+  margin: 0;
+}
+.prose-text > * + * {
+  margin-top: 10px;
+}
+.prose-text > h3,
+.prose-text > h4 {
+  font-weight: 500;
+  line-height: 22px;
+}
+.prose-text > h3 {
+  font-size: 15px;
+}
+.prose-text > h4 {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.prose-text > * + h3,
+.prose-text > * + h4 {
+  margin-top: 16px;
+}
+.prose-text ul,
+.prose-text ol {
+  padding-left: 20px;
+}
+.prose-text ul {
+  list-style: disc;
+}
+.prose-text ol {
+  list-style: decimal;
+}
+.prose-text li > ul {
+  list-style: circle;
+}
+.prose-text li + li {
+  margin-top: 4px;
+}
+.prose-text li::marker {
+  color: var(--muted);
+}
+.prose-text strong {
+  font-weight: 500;
+}
+.prose-text code {
+  font-family: var(--font-mono, "Geist Mono", ui-monospace, monospace);
+  font-size: 12.5px;
+  border-radius: 4px;
+  background: var(--raised);
+  padding: 1px 4px;
+}
+.prose-text pre {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  padding: 10px 12px;
+}
+.prose-text pre code {
+  background: none;
+  padding: 0;
+  white-space: pre;
+}
+.prose-text a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-line);
+  text-underline-offset: 2px;
+}
+.prose-text blockquote {
+  border-left: 2px solid var(--line-strong);
+  padding-left: 12px;
+  color: var(--ink-2);
+}
+.prose-text hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* Floating layers: menus and hover cards fade and rise a few pixels from where they open. */
+@keyframes float-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.float-in {
+  animation: float-in 160ms var(--ease);
+}
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.drawer-in {
+  animation: drawer-in 300ms var(--ease);
+}
+.press:active {
+  transform: scale(0.98);
 }
 
 @keyframes pulse-dot {
@@ -241,6 +397,66 @@
 }
 .pulse {
   animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+/* Sliders: a thin track filled in navy up to the value, and a round thumb. --fill is the value in percent. */
+.slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+.slider:focus-visible {
+  outline: none;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--chart) 0 var(--fill, 0%), var(--line-strong) var(--fill, 0%) 100%);
+}
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+.slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--chart);
+}
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: var(--ink);
+  border: 0;
+  transition: transform 150ms var(--ease);
+}
+.slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--ink);
+  border: 0;
+}
+.slider:hover::-webkit-slider-thumb,
+.slider:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+.slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--focus);
+}
+.slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--focus);
+}
+.slider:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -257,10 +473,162 @@
   background-image: radial-gradient(var(--line-strong) 1px, transparent 1.2px);
 }
 
+/*
+ * Scrollbars: one quiet design everywhere. A 10 px lane with no track, no
+ * arrows and no corner; the thumb is a 4 px rounded bar floating in the middle
+ * of it, so rounded windows and cards keep their shape. It darkens on hover
+ * and while dragged.
+ */
+:root {
+  --scroll-thumb: rgba(237, 237, 237, 0.16);
+  --scroll-thumb-hover: rgba(237, 237, 237, 0.3);
+}
+:root[data-theme="light"] {
+  --scroll-thumb: rgba(23, 23, 23, 0.18);
+  --scroll-thumb-hover: rgba(23, 23, 23, 0.34);
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  min-height: 32px;
+  min-width: 32px;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--scroll-thumb-hover);
+}
+/* Browsers without the selectors above (Firefox) take the standard properties. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
+
 /* Tab rows scroll sideways on narrow screens without drawing a scrollbar under the tabs. */
 .no-scrollbar {
   scrollbar-width: none;
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Checkboxes and radios: our own box, never the browser's. A 16 px rounded square on the raised
+   surface; checked fills navy with a white tick. Covers every native input, so no screen needs a wrapper. */
+input[type="checkbox"],
+input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  display: inline-grid;
+  place-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--raised);
+  cursor: pointer;
+  vertical-align: middle;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+input[type="radio"] {
+  border-radius: 999px;
+}
+input[type="checkbox"]::before,
+input[type="radio"]::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: var(--on-accent, #fff);
+  transform: scale(0);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+input[type="checkbox"]::before {
+  /* A tick, drawn as a mask so it takes the text colour of the fill. */
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 5.2 4 7.6 8.6 2.6' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 5.2 4 7.6 8.6 2.6' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+input[type="radio"]::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+input[type="checkbox"]:hover:not(:disabled),
+input[type="radio"]:hover:not(:disabled) {
+  border-color: var(--accent-ink);
+}
+input[type="checkbox"]:checked,
+input[type="checkbox"]:indeterminate,
+input[type="radio"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type="checkbox"]:checked::before,
+input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+input[type="checkbox"]:indeterminate::before {
+  -webkit-mask: none;
+  mask: none;
+  height: 1.5px;
+  border-radius: 1px;
+  transform: scale(1);
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+/* A checkbox marked `role="switch"` draws as a sliding switch. */
+input[type="checkbox"][role="switch"] {
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  place-content: center start;
+  padding: 0 2px;
+}
+input[type="checkbox"][role="switch"]::before {
+  -webkit-mask: none;
+  mask: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--muted);
+  transform: translateX(0);
+}
+input[type="checkbox"][role="switch"]:checked::before {
+  background: var(--on-accent, #fff);
+  transform: translateX(12px);
+}
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="checkbox"]::before,
+  input[type="radio"]::before {
+    transition: none;
+  }
 }

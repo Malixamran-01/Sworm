@@ -18,7 +18,7 @@ function Preview({ module, replaces, blocked }: { module: ModuleDto; replaces: s
   return (
     <div className="flex flex-col gap-2 rounded-[10px] border border-line bg-surface-2 p-3 text-[13px]">
       <div className="flex flex-wrap items-center gap-2.5">
-        <Tile text={look.short} palette={look.palette} size={30} />
+        <Tile text={look.short} palette={look.palette} mark={look.mark} size={30} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="font-semibold">
             {module.name} <span className="font-normal text-muted">{module.version}</span>
@@ -89,7 +89,7 @@ export function InstallModule() {
             const look = moduleLook(m.id, m.name);
             return (
               <li key={m.id} className="flex flex-wrap items-center gap-2.5 border-t border-line-soft py-2.5 text-[13px] first:border-t-0 first:pt-0">
-                <Tile text={look.short} palette={look.palette} size={30} />
+                <Tile text={look.short} palette={look.palette} mark={look.mark} size={30} />
                 <span className="flex min-w-[160px] flex-1 flex-col">
                   <span className="font-semibold">
                     {m.name} <span className="font-normal text-muted">{m.version}</span>

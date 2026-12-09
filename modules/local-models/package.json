@@ -1,0 +1,15 @@
+{
+  "name": "@conclave/module-local-models",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs GGUF models on this machine with llama.cpp, no other program needed: finds models already on disk, downloads new ones and keeps their settings.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@conclave/contract": "*",
+    "@conclave/module-sdk": "*",
+    "node-llama-cpp": "^3.22.4"
+  }
+}

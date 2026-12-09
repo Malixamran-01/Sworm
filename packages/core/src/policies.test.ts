@@ -78,10 +78,15 @@ const start = async (workspaceId: string, taskTypeId: string, brief: Record<stri
 describe("policies on a running task (SRS 4.12)", () => {
   it("refuses a connection a workspace never uses, before any money is held, and says so in the trace", async () => {
     h = await harness();
+    // The rule arrives after the task was started, so it is the step that meets it.
+    const started = await h.conclave.orchestrator.start(h.actor, { workspaceId: h.workspaceId, taskTypeId: h.taskTypeId, brief: { topic: "Tide pools" } });
     await h.conclave.policies.set(h.actor, { workspaceId: h.workspaceId, connectionId: h.connectionId, effect: "deny" });
-    const run = await start(h.workspaceId, h.taskTypeId, { topic: "Tide pools" });
+    await h.settle();
+    const run = await h.conclave.orchestrator.get(h.actor, started.id);
     expect(run.status).toBe("failed");
     expect(run.error).toMatch(/never lets tasks use Mock/);
+    // With the rule in place, a new task is refused before it exists.
+    await expect(start(h.workspaceId, h.taskTypeId, { topic: "Tide pools" })).rejects.toThrow(/never lets tasks use the node of Researcher/);
     const [step] = await h.conclave.db.query<{ error_code: string }>(`select error_code from run_steps where status = 'failed'`);
     expect(step!.error_code).toBe("forbidden");
     expect(await h.conclave.db.query(`select 1 from budget_reservations`)).toHaveLength(0);
@@ -104,9 +109,8 @@ describe("policies on a running task (SRS 4.12)", () => {
     h = await harness();
     await h.conclave.policies.set(h.actor, { workspaceId: null, connectionId: h.connectionId, effect: "deny" });
     await h.conclave.policies.set(h.actor, { workspaceId: h.workspaceId, connectionId: h.connectionId, effect: "allow" });
-    const run = await start(h.workspaceId, h.taskTypeId, { topic: "Tide pools" });
-    expect(run.status).toBe("failed");
-    expect(run.error).toMatch(/Your organisation never lets tasks use Mock/);
+    await expect(start(h.workspaceId, h.taskTypeId, { topic: "Tide pools" })).rejects.toThrow(/Your organisation never lets tasks use the node of Researcher/);
+    expect(await h.conclave.db.query(`select 1 from runs`)).toHaveLength(0);
     const view = await h.conclave.policies.forWorkspace(h.actor, h.workspaceId);
     expect(view.rules.map((r) => [r.scope, r.effect]).sort()).toEqual([
       ["org", "deny"],

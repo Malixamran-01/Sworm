@@ -17,7 +17,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { cx, Pill, Tile } from "../../../../ui";
+import { cx, Pill, Tile, useContextMenu, type MenuItem } from "../../../../ui";
 import {
   BRIEF,
   bounds,
@@ -116,6 +116,7 @@ export function Canvas({
   onMove,
   onConnect,
   onDelete,
+  nodeMenu,
   onNotes,
   onLoop,
   describe,
@@ -135,6 +136,8 @@ export function Canvas({
     opts: { port?: string; type?: Edge["type"] },
   ) => void;
   onDelete: (key: string) => void;
+  /** Right-click and Shift+F10 on a node. */
+  nodeMenu?: (key: string) => { title: string; items: MenuItem[] };
   /** Make `from` loop back to `to`, an earlier step or itself (WF-010). */
   onLoop: (from: string, to: string) => void;
   /** Change sticky notes; `record` false while dragging. */
@@ -436,6 +439,8 @@ export function Canvas({
     }
   };
 
+  const ctx = useContextMenu((key: string) => nodeMenu?.(key) ?? { items: [] });
+
   const edges = edgesOf(draft.workflow);
   const roots = steps.filter((s) => (s.needs ?? []).length === 0);
   const brief = layout[BRIEF] ?? { x: 40, y: 40 };
@@ -734,7 +739,7 @@ export function Canvas({
               What someone fills in to start a task. Steps with nothing before
               them start from it.
             </span>
-            <Tile text="B" palette="grey" size={30} />
+            <Tile text="B" palette="grey" mark="text" size={30} />
             <span className="flex min-w-0 flex-col">
               <span className="text-[13px] font-semibold">Brief</span>
               <span className="truncate text-xs text-muted">
@@ -761,7 +766,11 @@ export function Canvas({
                 aria-pressed={isSel}
                 aria-describedby={`node-desc-${s.key}`}
                 onPointerDown={(e) => startNode(e, s.key)}
-                onKeyDown={(e) => nodeKeys(e, s.key)}
+                onContextMenu={nodeMenu ? ctx.bind(s.key).onContextMenu : undefined}
+                onKeyDown={(e) => {
+                  if (nodeMenu) ctx.bind(s.key).onKeyDown(e);
+                  if (!e.defaultPrevented) nodeKeys(e, s.key);
+                }}
                 className={cx(
                   "absolute flex cursor-grab flex-col rounded-[14px] border bg-surface px-3 shadow-sm transition-shadow",
                   ports.length
@@ -788,7 +797,7 @@ export function Canvas({
                   {`${look.label}.${s.disabled ? " Turned off." : ""} ${after.length ? `Runs after ${after.join(", ")}.` : "Starts from the brief."}${ports.length ? ` Outputs: ${ports.map((x) => x.label).join(", ")}.` : ""}${s.loop ? ` Loops back to ${titleByKey.get(s.loop.to) ?? s.loop.to}, at most ${s.loop.max} rounds.` : ""}${s.key === result ? " Its output is the result." : ""}${warn ? ` Needs setup: ${warn}.` : ""}`}
                 </span>
                 <span className="flex items-center gap-2.5">
-                  <Tile text={look.short} palette={look.palette} size={30} />
+                  <Tile text={look.short} palette={look.palette} mark={look.mark} size={30} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-[13px] font-semibold">
                       {titleOf(s)}
@@ -947,7 +956,7 @@ export function Canvas({
             type="button"
             onClick={() => zoomAt(1 / 1.2)}
             aria-label="Zoom out"
-            className="h-8 w-8 rounded-md text-base font-bold text-ink-2 hover:bg-sunken"
+            className="h-8 w-8 rounded-md text-base font-medium text-ink-2 hover:bg-sunken"
           >
             −
           </button>
@@ -961,7 +970,7 @@ export function Canvas({
             type="button"
             onClick={() => zoomAt(1.2)}
             aria-label="Zoom in"
-            className="h-8 w-8 rounded-md text-base font-bold text-ink-2 hover:bg-sunken"
+            className="h-8 w-8 rounded-md text-base font-medium text-ink-2 hover:bg-sunken"
           >
             +
           </button>
@@ -1006,6 +1015,7 @@ export function Canvas({
           </span>
         </div>
       </div>
+      {ctx.menu}
     </div>
   );
 }

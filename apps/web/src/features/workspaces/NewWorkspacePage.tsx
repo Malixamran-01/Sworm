@@ -4,9 +4,9 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useDeferredValue, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import { money } from "../../lib/format";
-import { initials } from "../../lib/palette";
-import { Button, Card, ChipGroup, cx, ErrorNote, Field, Input, PageHeader, Segmented, Textarea, Tile } from "../../ui";
+import { Button, Card, ChipGroup, cx, ErrorNote, Field, Input, PageHeader, Segmented, Textarea } from "../../ui";
 import { NodePicker, type NodeValue } from "../connections/NodePicker";
+import { WorkspaceMark } from "../../ui/marks";
 
 type Start = "guided" | "template" | "blank" | "import";
 type Goal = BuilderAnswers["goal"];
@@ -211,7 +211,7 @@ export function NewWorkspacePage() {
             </span>
             <div className="flex flex-wrap gap-2">
               {template?.roles.map((r) => (
-                <span key={r.key} className="flex items-center gap-2 rounded-full bg-accent-tint px-3 py-1.5 text-[13px] font-semibold text-accent-ink" title={r.description}>
+                <span key={r.key} className="flex items-center gap-2 rounded-lg border border-line bg-raised px-3 py-1.5 text-[13px] text-ink" title={r.description}>
                   {r.name}
                   {r.port === "tool@1" ? " · tool" : node.model ? ` · ${nodeName ?? ""} ${node.model}` : ""}
                 </span>
@@ -260,9 +260,9 @@ export function NewWorkspacePage() {
         <Card className="overflow-hidden rounded-2xl">
           <div className="flex flex-col gap-3 border-b border-line-soft p-4">
             <div className="flex items-center gap-2.5">
-              <Tile text={initials(shownName, 1)} palette="blue" size={36} />
+              <WorkspaceMark color="var(--series-1)" size={12} />
               <span className="flex flex-col">
-                <span className="text-[15px] font-bold">{shownName}</span>
+                <span className="text-[15px] font-medium">{shownName}</span>
                 <span className="text-xs text-muted">
                   {template?.roles.length ?? 0} roles · {money(monthUsd)} a month
                 </span>

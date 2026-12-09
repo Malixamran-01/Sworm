@@ -96,7 +96,7 @@ function AccountSection() {
         <ul className="m-0 flex list-none flex-col gap-0 p-0">
           {me.orgs.map((o) => (
             <li key={o.id} className="flex items-center gap-3 border-t border-line-soft py-2.5 first:border-t-0">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-line-soft text-xs font-bold" aria-hidden>
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-line-soft text-xs font-medium" aria-hidden>
                 {initials(o.name, 1)}
               </span>
               <span className="flex-1 text-sm font-semibold">{o.name}</span>
@@ -175,7 +175,7 @@ function MembersSection() {
                 <tr key={m.userId} className="border-t border-line-soft">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-inverse text-xs font-bold text-on-inverse" aria-hidden>
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-inverse text-xs font-medium text-on-inverse" aria-hidden>
                         {initials(m.name)}
                       </span>
                       <span className="flex flex-col">

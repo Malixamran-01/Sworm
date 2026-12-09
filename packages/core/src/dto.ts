@@ -15,6 +15,7 @@ export interface RunRow {
   loops?: Record<string, { round: number; previous: string }>;
   /** Limits inherited from the workspaces above this task (SRS 4.12). */
   inherited?: { rules?: { effect: "allow" | "ask" | "deny"; connectionId: string; tool: string | null; source: string }[] } | null;
+  trigger_chain?: { trigger?: string; kind?: string; name?: string }[] | null;
   title: string;
   brief: Record<string, string>;
   workflow: WorkflowDefinition;
@@ -158,7 +159,7 @@ export function toInboxDto(row: InboxRow): InboxItemDto {
 }
 
 const RUN_SELECT = `select r.*, t.name as task_type_name, w.name as workspace_name,
-  (select count(distinct s.step_key) from run_steps s where s.run_id = r.id and s.status in ('succeeded', 'skipped', 'not_taken')
+  (select count(distinct s.step_key) from run_steps s where s.run_id = r.id and s.status in ('succeeded', 'skipped', 'not_taken') and position('~' in s.step_key) = 0
      and not exists (select 1 from run_steps n where n.run_id = r.id and n.step_key = s.step_key and n.attempt > s.attempt and n.status <> 'superseded')) as steps_done,
   (select s.step_key from run_steps s where s.run_id = r.id and s.status in ('running', 'waiting') order by s.created_at desc limit 1) as current_step
   from runs r join task_types t on t.id = r.task_type_id join workspaces w on w.id = r.workspace_id`;
@@ -208,6 +209,7 @@ export async function loadRunDetail(q: Queryable, orgId: string, runId: string):
     steps: steps.map((s) => ({ ...toStepDto(s), ...(byStep.has(s.id) ? { children: byStep.get(s.id)! } : {}) })),
     parent,
     depth: num(row.depth),
+    ...(row.trigger_chain?.[0]?.name ? { startedBy: { kind: row.trigger_chain[0].kind === "webhook" ? ("webhook" as const) : ("schedule" as const), name: row.trigger_chain[0].name } } : {}),
   };
 }
 

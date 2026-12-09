@@ -126,9 +126,7 @@ describe("Look up steps (Knowledge port)", () => {
   it("obeys the rules: a workspace that never uses the connection is refused before any call", async () => {
     const { conn, ws, run } = await setup();
     await h!.conclave.policies.set(h!.actor, { workspaceId: ws.id, connectionId: conn.id, effect: "deny" });
-    const refused = await run("refunds");
-    expect(refused.status).toBe("failed");
-    expect(refused.error).toMatch(/never lets tasks use Handbook/);
+    await expect(run("refunds")).rejects.toThrow(/never lets tasks use the node of Library/);
     expect(asked).toEqual([]);
   });
 

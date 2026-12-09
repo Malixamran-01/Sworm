@@ -1,3 +1,4 @@
+import type { MarkName } from "../../../../ui/marks";
 import {
   autoLayout,
   describeCondition,
@@ -38,19 +39,19 @@ export const NODE_H = 78;
 export const PORT_TOP = 58;
 export const PORT_ROW = 24;
 
-export const KIND_LOOK: Record<StepKind, { label: string; short: string; palette: TilePalette; help: string; group: "Work" | "Logic" | "People" }> = {
-  role: { label: "Model step", short: "M", palette: "blue", help: "A role writes, plans or checks with a model.", group: "Work" },
-  tool: { label: "Tool step", short: "T", palette: "teal", help: "Calls one tool, such as a web search.", group: "Work" },
-  lookup: { label: "Look up", short: "Lk", palette: "amber", help: "Finds the passages that answer a question in a knowledge source, such as your notes or docs.", group: "Work" },
-  workspace: { label: "Run a workspace", short: "W", palette: "violet", help: "Runs a task type of a workspace as a sub-task, this one included, and waits for it.", group: "Work" },
-  agent: { label: "Agent", short: "Ag", palette: "green", help: "Hands the task to an outside agent and waits, however long it takes. Its questions come to your inbox.", group: "Work" },
-  automation: { label: "Automation", short: "Au", palette: "sky", help: "Starts a workflow in an outside engine and waits for its result.", group: "Work" },
-  text: { label: "Text", short: "Tx", palette: "mint", help: "Writes text from a template, with no model and no cost.", group: "Work" },
-  branch: { label: "If / Switch", short: "If", palette: "peach", help: "Tests rules and takes the matching way: one case is an If, more is a Switch.", group: "Logic" },
-  classify: { label: "AI router", short: "AI", palette: "sky", help: "A model reads the text and picks one of your categories; that way is taken.", group: "Logic" },
-  merge: { label: "Merge", short: "Mg", palette: "green", help: "Brings branches back together: the one that ran, or all of them.", group: "Logic" },
-  stop: { label: "Stop", short: "■", palette: "grey", help: "Ends the task here, as done with a result or as failed with a reason.", group: "Logic" },
-  approval: { label: "Approval", short: "A", palette: "amber", help: "Stops and asks a person to approve, reject or ask for changes.", group: "People" },
+export const KIND_LOOK: Record<StepKind, { label: string; short: string; mark: MarkName; palette: TilePalette; help: string; group: "Work" | "Logic" | "People" }> = {
+  role: { label: "Model step", short: "M", mark: "model", palette: "blue", help: "A role writes, plans or checks with a model.", group: "Work" },
+  tool: { label: "Tool step", short: "T", mark: "tool", palette: "teal", help: "Calls one tool, such as a web search.", group: "Work" },
+  lookup: { label: "Look up", short: "Lk", mark: "lookup", palette: "amber", help: "Finds the passages that answer a question in a knowledge source, such as your notes or docs.", group: "Work" },
+  workspace: { label: "Run a workspace", short: "W", mark: "workspace", palette: "violet", help: "Runs a task type of a workspace as a sub-task, this one included, and waits for it.", group: "Work" },
+  agent: { label: "Agent", short: "Ag", mark: "agent", palette: "green", help: "Hands the task to an outside agent and waits, however long it takes. Its questions come to your inbox.", group: "Work" },
+  automation: { label: "Automation", short: "Au", mark: "workflow", palette: "sky", help: "Starts a workflow in an outside engine and waits for its result.", group: "Work" },
+  text: { label: "Text", short: "Tx", mark: "text", palette: "mint", help: "Writes text from a template, with no model and no cost.", group: "Work" },
+  branch: { label: "If / Switch", short: "If", mark: "branch", palette: "peach", help: "Tests rules and takes the matching way: one case is an If, more is a Switch.", group: "Logic" },
+  classify: { label: "AI router", short: "AI", mark: "router", palette: "sky", help: "A model reads the text and picks one of your categories; that way is taken.", group: "Logic" },
+  merge: { label: "Merge", short: "Mg", mark: "merge", palette: "green", help: "Brings branches back together: the one that ran, or all of them.", group: "Logic" },
+  stop: { label: "Stop", short: "■", mark: "stop", palette: "grey", help: "Ends the task here, as done with a result or as failed with a reason.", group: "Logic" },
+  approval: { label: "Approval", short: "A", mark: "approval", palette: "amber", help: "Stops and asks a person to approve, reject or ask for changes.", group: "People" },
 };
 
 export const CONNECTOR_LOOK = {

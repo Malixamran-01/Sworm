@@ -136,6 +136,7 @@ class OpenAICompatibleClient {
     }
 
     if (stopReason === "content_filter") throw new NodeCallError("refused", "The provider's content filter declined this request.", false);
+    text = answerOf(text);
 
     if (usage && Number.isInteger(usage.prompt_tokens) && Number.isInteger(usage.completion_tokens)) {
       return {
@@ -200,4 +201,13 @@ async function* readSse(res: Response, signal: AbortSignal): AsyncGenerator<stri
   } finally {
     reader.releaseLock();
   }
+}
+
+/**
+ * The answer without a reasoning model's thinking. Ollama and most servers send
+ * the thinking apart, but some put it first as <think>…</think>; either way the
+ * answer starts with blank lines, which are dropped.
+ */
+export function answerOf(text: string): string {
+  return text.replace(/^\s*<think>[\s\S]*?<\/think>/, "").trim();
 }

@@ -6,7 +6,7 @@ import { api } from "../../../lib/api";
 import { money } from "../../../lib/format";
 import { initials, moduleLook } from "../../../lib/palette";
 import { useCan } from "../../../lib/auth";
-import { Button, Card, ErrorNote, Pill, Progress, Tile } from "../../../ui";
+import { Button, Card, ErrorNote, Logo, Pill, Progress, Select, Tile } from "../../../ui";
 import { ChevronIcon } from "../../../ui/icons";
 import { NodePicker, type NodeValue } from "../../connections/NodePicker";
 import { useWorkspace } from "../WorkspaceLayout";
@@ -30,7 +30,7 @@ function RoleRows({ ws, role, conn }: { ws: WorkspaceDetailDto; role: RoleDto; c
         <td className="px-4 py-3.5 align-top">
           <div className="flex items-center gap-2.5">
             {look ? (
-              <Tile text={look.short} palette={look.palette} size={32} round className="!text-[11px]" />
+              <Logo src={conn?.logo} text={look.short} palette={look.palette} mark={look.mark} size={32} className="!text-[11px]" />
             ) : (
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-line-dashed text-[13px] text-muted" aria-hidden>
                 ?
@@ -52,11 +52,11 @@ function RoleRows({ ws, role, conn }: { ws: WorkspaceDetailDto; role: RoleDto; c
           <label className="sr-only" htmlFor={`effort-${role.key}`}>
             {role.name} effort
           </label>
-          <select
+          <Select
             id={`effort-${role.key}`}
             value={effort}
             onChange={(e) => setEffort(e.target.value)}
-            className="h-[34px] rounded-lg border border-line-strong bg-surface px-2 text-[13px] font-semibold text-ink"
+            className="h-8"
           >
             <option value="">Default</option>
             {["low", "medium", "high", "xhigh", "max"].map((e) => (
@@ -64,7 +64,7 @@ function RoleRows({ ws, role, conn }: { ws: WorkspaceDetailDto; role: RoleDto; c
                 {e}
               </option>
             ))}
-          </select></>}
+          </Select></>}
         </td>
         <td className="px-4 py-3.5 text-right align-top">
           <div className="flex flex-col items-end gap-1">
@@ -168,7 +168,7 @@ function WorkspacePeople({ workspaceId }: { workspaceId: string }) {
       <h2 className="m-0 text-[15px] font-semibold">People</h2>
       {people.data?.map((m) => (
         <div key={m.userId} className="flex items-center gap-2.5 text-[13px]">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-inverse text-[11px] font-bold text-on-inverse" aria-hidden>
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-inverse text-[11px] font-medium text-on-inverse" aria-hidden>
             {initials(m.name)}
           </span>
           <span className="min-w-0 flex-1 truncate">
@@ -176,12 +176,12 @@ function WorkspacePeople({ workspaceId }: { workspaceId: string }) {
             {m.you ? <span className="text-muted"> (you)</span> : null}
           </span>
           {canManage && !m.you ? (
-            <select
+            <Select
               aria-label={`${m.name}'s role in this workspace`}
               value={m.override ?? ""}
               disabled={set.isPending}
               onChange={(e) => set.mutate({ userId: m.userId, role: (e.target.value || null) as RoleName | null })}
-              className="h-8 rounded-lg border border-line-strong bg-surface px-1.5 text-xs text-ink"
+              className="h-8 text-xs"
             >
               <option value="">Org role ({m.role})</option>
               {(["owner", "editor", "runner", "viewer"] as const).map((r) => (
@@ -189,7 +189,7 @@ function WorkspacePeople({ workspaceId }: { workspaceId: string }) {
                   {r} here
                 </option>
               ))}
-            </select>
+            </Select>
           ) : (
             <span className="text-muted">{m.override ?? m.role}</span>
           )}

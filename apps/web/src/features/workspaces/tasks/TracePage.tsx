@@ -1,4 +1,5 @@
 import type { SpanSystem, TraceDto, TraceSpanDto } from "@conclave/contract";
+import { plainLine } from "../../../lib/errors";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
@@ -52,7 +53,7 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   return (
     <Card className="flex min-w-[130px] flex-1 flex-col gap-0.5 px-4 py-3">
       <span className="text-xs text-muted">{label}</span>
-      <span className="text-lg font-bold tabular-nums">{value}</span>
+      <span className="text-lg font-medium tabular-nums">{value}</span>
       {sub ? <span className="text-xs text-muted">{sub}</span> : null}
     </Card>
   );
@@ -128,7 +129,7 @@ function SpanDetail({ span, trace }: { span: TraceSpanDto; trace: TraceDto }) {
       ) : null}
       {span.error ? (
         <Detail label="Error">
-          <span className="text-bad">{span.error}</span>
+          <span className="text-bad" title={span.error}>{plainLine(span.error)}</span>
           {span.errorCode ? <span className="text-muted"> ({span.errorCode})</span> : null}
         </Detail>
       ) : null}
@@ -209,7 +210,7 @@ export function TracePage() {
           <Link to={`/workspaces/${workspaceId}/tasks/${taskId}`} className="text-[13px] text-muted no-underline hover:text-ink">
             ← Back to the task
           </Link>
-          <h2 className="m-0 text-[19px] font-bold">Trace of {trace.title}</h2>
+          <h2 className="m-0 text-[19px] font-medium">Trace of {trace.title}</h2>
           <p className="m-0 text-[13px] text-muted">
             Everything this task set in motion, on one timeline: {plural(trace.counts.tasks, "task")} in {plural(trace.counts.workspaces, "workspace")},{" "}
             {plural(trace.systems.length, "connected system")}.
@@ -261,7 +262,7 @@ export function TracePage() {
                 const look = moduleLook(s.moduleId, s.connectionName);
                 return (
                   <li key={s.connectionId} className="flex items-center gap-2.5 text-[13px]">
-                    <Tile text={look.short} palette={look.palette} size={30} />
+                    <Tile text={look.short} palette={look.palette} mark={look.mark} size={30} />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate font-semibold">{s.connectionName}</span>
                       <span className="flex items-center gap-1.5 text-xs text-muted">
@@ -344,7 +345,7 @@ export function TracePage() {
                           style={isRun ? undefined : { background: colorOf(span.system) }}
                           aria-hidden
                         />
-                        <span className={cx("min-w-0 truncate text-[13px]", isRun ? "font-bold" : "font-semibold", quiet && "font-normal text-muted")}>
+                        <span className={cx("min-w-0 truncate text-[13px]", isRun ? "font-medium" : "font-semibold", quiet && "font-normal text-muted")}>
                           {span.name}
                           <span className="font-normal text-muted">
                             {isRun ? ` · ${span.workspaceName}` : who ? ` · ${who}` : ""}

@@ -17,13 +17,19 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../../../../lib/api";
-import { Button, cx, ErrorNote, Field, Input, Segmented, Select, Textarea, Tile } from "../../../../ui";
+import { Button, cx, ErrorNote, Field, Fold, Input, Segmented, Select, Textarea, Tile } from "../../../../ui";
 import { NodePicker, type NodeValue } from "../../../connections/NodePicker";
 import { CONNECTOR_LOOK, KIND_LOOK, loopLabel, needFrom, newLoop, resultKey, titleOf, type Draft } from "./graph";
 import { BranchFields, ClassifyFields, MergeFields, StopFields, TextFields } from "./Logic";
 
 const KEY_RE = /^[a-z][a-z0-9_]{0,47}$/;
-const toKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(\d)/, "s_$1").slice(0, 48);
+const toKey = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .replace(/^(\d)/, "s_$1")
+    .slice(0, 48);
 
 // --------------------------------------------------------------- templates
 
@@ -33,7 +39,23 @@ interface Ref {
 }
 
 /** A template box with buttons that insert {{...}} references where the cursor is. */
-export function TemplateField({ label, value, onChange, refs, rows = 4, help, mono }: { label: string; value: string; onChange: (v: string) => void; refs: Ref[]; rows?: number; help?: ReactNode; mono?: boolean }) {
+export function TemplateField({
+  label,
+  value,
+  onChange,
+  refs,
+  rows = 4,
+  help,
+  mono,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  refs: Ref[];
+  rows?: number;
+  help?: ReactNode;
+  mono?: boolean;
+}) {
   const id = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
   const insert = (token: string) => {
@@ -59,7 +81,12 @@ export function TemplateField({ label, value, onChange, refs, rows = 4, help, mo
       {refs.length ? (
         <div className="flex flex-wrap gap-1" role="group" aria-label={`Insert into ${label}`}>
           {refs.map((r) => (
-            <button key={r.token} type="button" onClick={() => insert(r.token)} className="rounded-md border border-line bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-ink-2 hover:border-line-strong">
+            <button
+              key={r.token}
+              type="button"
+              onClick={() => insert(r.token)}
+              className="rounded-md border border-line bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-ink-2 hover:border-line-strong"
+            >
               + {r.label}
             </button>
           ))}
@@ -96,7 +123,13 @@ const ROLE_HELP: Record<RolePort, string> = {
   "workflow@1": "A role filled by a workflow engine connection, such as a webhook workflow.",
   "knowledge@1": "A role filled by a knowledge connection: a notes folder, or a search endpoint.",
 };
-const ROLE_PLACEHOLDER: Record<RolePort, string> = { "model@1": "Fact checker", "tool@1": "Web search", "agent@1": "Field researcher", "workflow@1": "CRM update", "knowledge@1": "Handbook" };
+const ROLE_PLACEHOLDER: Record<RolePort, string> = {
+  "model@1": "Fact checker",
+  "tool@1": "Web search",
+  "agent@1": "Field researcher",
+  "workflow@1": "CRM update",
+  "knowledge@1": "Handbook",
+};
 const PICK_WORD: Record<string, string> = { "model@1": "model", "tool@1": "tool", "agent@1": "skill", "workflow@1": "workflow", "knowledge@1": "source" };
 
 export function RolePicker({ ws, port, value, onChange }: { ws: WorkspaceDetailDto; port: RolePort; value: string; onChange: (key: string) => void }) {
@@ -118,11 +151,7 @@ export function RolePicker({ ws, port, value, onChange }: { ws: WorkspaceDetailD
   return (
     <div className="flex flex-col gap-1.5">
       <Field label="Role" htmlFor={id} help={ROLE_HELP[port]}>
-        <Select
-          id={id}
-          value={options.some((r) => r.key === value) ? value : ""}
-          onChange={(e) => (e.target.value === "+" ? setAdding(true) : onChange(e.target.value))}
-        >
+        <Select id={id} value={options.some((r) => r.key === value) ? value : ""} onChange={(e) => (e.target.value === "+" ? setAdding(true) : onChange(e.target.value))}>
           <option value="" disabled>
             Choose a role
           </option>
@@ -170,7 +199,7 @@ export function RoleSetup({ ws, role }: { ws: WorkspaceDetailDto; role: RoleDto 
   return (
     <div className="flex flex-col gap-3 rounded-[12px] border border-line bg-surface-2 p-3">
       <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-semibold">{role.name} is filled by</span>
+        <span className="text-[13px] font-medium">{role.name} is filled by</span>
         <NodePicker idPrefix={`insp-${role.key}`} value={node} onChange={setNode} port={role.port} compact />
         {nodeDirty ? (
           <Button size="sm" variant="primary" className="self-start" disabled={assign.isPending || (!!node.connectionId && !node.model)} onClick={() => assign.mutate()}>
@@ -209,14 +238,19 @@ export function TaskTypePanel({ draft, onChange }: { draft: Draft; onChange: (d:
         <Input id={nameId} value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
       </Field>
       <Field label="Key" htmlFor={keyId} help="Other workflows call this task type by its key.">
-        <Input id={keyId} value={draft.key} onChange={(e) => onChange({ ...draft, key: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "") })} className="font-mono text-[13px]" />
+        <Input
+          id={keyId}
+          value={draft.key}
+          onChange={(e) => onChange({ ...draft, key: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "") })}
+          className="font-mono text-[13px]"
+        />
       </Field>
       <Field label="Description" htmlFor={descId}>
         <Textarea id={descId} rows={2} value={draft.description} onChange={(e) => onChange({ ...draft, description: e.target.value })} className="text-[13px]" />
       </Field>
 
       <section className="flex flex-col gap-2" aria-labelledby={`${keyId}-brief`}>
-        <h3 id={`${keyId}-brief`} className="m-0 text-[13px] font-semibold">
+        <h3 id={`${keyId}-brief`} className="m-0 text-[13px] font-medium">
           Brief fields
         </h3>
         <p className="m-0 text-xs text-muted">What someone fills in to start a task. Steps read them as {"{{input.key}}"}.</p>
@@ -234,7 +268,12 @@ export function TaskTypePanel({ draft, onChange }: { draft: Draft; onChange: (d:
                 <input type="checkbox" checked={f.required} onChange={(e) => setField(i, { required: e.target.checked })} /> Required
               </label>
               <span className="flex-1" />
-              <Button size="sm" variant="ghost" disabled={draft.inputFields.length === 1} onClick={() => onChange({ ...draft, inputFields: draft.inputFields.filter((_, j) => j !== i) })}>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={draft.inputFields.length === 1}
+                onClick={() => onChange({ ...draft, inputFields: draft.inputFields.filter((_, j) => j !== i) })}
+              >
                 Remove
               </Button>
             </div>
@@ -324,24 +363,12 @@ export function StepPanel({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-start gap-2.5">
-        <Tile text={look.short} palette={look.palette} size={32} />
+        <Tile text={look.short} palette={look.palette} mark={look.mark} size={32} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <h2 className="m-0 truncate text-[15px] font-semibold">{titleOf(step)}</h2>
+          <h2 className="m-0 truncate text-[15px] font-medium">{titleOf(step)}</h2>
           <span className="text-xs text-muted">{look.help}</span>
         </div>
       </div>
-
-      <Field label="Step key" htmlFor={keyId} help={keyError ?? "Other steps read this step's output as {{steps.key.output}}. Renaming updates them."}>
-        <Input
-          id={keyId}
-          value={key}
-          aria-invalid={!!keyError}
-          onChange={(e) => setKey(e.target.value.toLowerCase())}
-          onBlur={commitKey}
-          onKeyDown={(e) => e.key === "Enter" && commitKey()}
-          className="font-mono text-[13px]"
-        />
-      </Field>
 
       {step.kind === "role" ? <RoleFields draft={draft} step={step} ws={ws} onChange={onChange} /> : null}
       {step.kind === "tool" ? <ToolFields draft={draft} step={step} ws={ws} onChange={onChange} /> : null}
@@ -356,108 +383,139 @@ export function StepPanel({
       {step.kind === "text" ? <TextFields draft={draft} step={step} onChange={onChange} /> : null}
       {step.kind === "stop" ? <StopFields draft={draft} step={step} onChange={onChange} /> : null}
 
-      {/* The keyboard way to connect steps: the same as drawing arrows on the canvas. */}
-      <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-        <legend className="mb-1 p-0 text-[13px] font-semibold">Runs after</legend>
-        {others.length === 0 ? <p className="m-0 text-xs text-muted">Nothing else yet. It starts from the brief.</p> : null}
-        {others.map((o) => {
-          const on = needKeys.includes(o.key);
-          const blocked = !on && (wouldCycle(draft.workflow, o.key, step.key) || o.kind === "stop");
-          return (
-            <label key={o.key} className={cx("flex items-center gap-2 text-[13px]", blocked && "text-muted")}>
-              <input
-                type="checkbox"
-                checked={on}
-                disabled={blocked}
-                onChange={(e) => onNeeds(e.target.checked ? [...needs, needFrom(draft.workflow, o.key)] : needs.filter((n) => needKey(n) !== o.key))}
-              />
-              {titleOf(o)}
-              {blocked ? <span className="text-xs">{o.kind === "stop" ? "(ends the task)" : "(runs after this one)"}</span> : null}
-            </label>
-          );
-        })}
-        {needs.length === 0 && others.length ? <p className="m-0 text-xs text-muted">Nothing checked: it starts as soon as the task does.</p> : null}
-      </fieldset>
+      <Fold
+        title="Runs after and connectors"
+        summary={needs.length ? needs.map((n) => titleOf(draft.workflow.steps.find((x) => x.key === needKey(n)) ?? step)).join(", ") : "Starts with the task"}
+      >
+        {/* The keyboard way to connect steps: the same as drawing arrows on the canvas. */}
+        <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
+          <legend className="mb-1 p-0 text-[13px] text-ink-2">Runs after</legend>
+          {others.length === 0 ? <p className="m-0 text-xs text-muted">Nothing else yet. It starts from the brief.</p> : null}
+          {others.map((o) => {
+            const on = needKeys.includes(o.key);
+            const blocked = !on && (wouldCycle(draft.workflow, o.key, step.key) || o.kind === "stop");
+            return (
+              <label key={o.key} className={cx("flex items-center gap-2 text-[13px]", blocked && "text-muted")}>
+                <input
+                  type="checkbox"
+                  checked={on}
+                  disabled={blocked}
+                  onChange={(e) => onNeeds(e.target.checked ? [...needs, needFrom(draft.workflow, o.key)] : needs.filter((n) => needKey(n) !== o.key))}
+                />
+                {titleOf(o)}
+                {blocked ? <span className="text-xs">{o.kind === "stop" ? "(ends the task)" : "(runs after this one)"}</span> : null}
+              </label>
+            );
+          })}
+          {needs.length === 0 && others.length ? <p className="m-0 text-xs text-muted">Nothing checked: it starts as soon as the task does.</p> : null}
+        </fieldset>
 
-      {incoming.length + outgoing.length ? (
-        <section className="flex flex-col gap-1.5" aria-label="Connectors">
-          <span className="text-[13px] font-semibold">Connectors</span>
-          <p className="m-0 text-xs text-muted">Open one to make it conditional, an otherwise or failure path, or to give the next step an instruction.</p>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {[...incoming, ...outgoing].map((e) => (
-              <li key={`${e.from}-${e.to}`}>
-                <button
-                  type="button"
-                  onClick={() => onSelectEdge(e.from, e.to)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-left text-[13px] hover:border-line-strong"
-                >
-                  <span className="h-0.5 w-4 shrink-0 rounded" style={{ background: CONNECTOR_LOOK[e.type].stroke }} aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">
-                    {e.to === step.key ? `From ${titleOf(draft.workflow.steps.find((x) => x.key === e.from)!)}` : `To ${titleOf(draft.workflow.steps.find((x) => x.key === e.to)!)}`}
-                  </span>
-                  <span className="text-xs text-muted">{CONNECTOR_LOOK[e.type].label}{e.note ? " · note" : ""}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+        {incoming.length + outgoing.length ? (
+          <section className="flex flex-col gap-1.5" aria-label="Connectors">
+            <span className="text-[13px] text-ink-2">Connectors</span>
+            <p className="m-0 text-xs text-muted">Open one to make it conditional, an otherwise or failure path, or to give the next step an instruction.</p>
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {[...incoming, ...outgoing].map((e) => (
+                <li key={`${e.from}-${e.to}`}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectEdge(e.from, e.to)}
+                    className="flex w-full items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-left text-[13px] hover:border-line-strong"
+                  >
+                    <span className="h-0.5 w-4 shrink-0 rounded" style={{ background: CONNECTOR_LOOK[e.type].stroke }} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">
+                      {e.to === step.key
+                        ? `From ${titleOf(draft.workflow.steps.find((x) => x.key === e.from)!)}`
+                        : `To ${titleOf(draft.workflow.steps.find((x) => x.key === e.to)!)}`}
+                    </span>
+                    <span className="text-xs text-muted">
+                      {CONNECTOR_LOOK[e.type].label}
+                      {e.note ? " · note" : ""}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {incoming.length > 1 ? (
+          <Field label="When several connectors arrive" htmlFor={`${keyId}-join`}>
+            <Select id={`${keyId}-join`} value={step.join ?? "any"} onChange={(e) => onChange({ ...step, join: e.target.value as "any" | "all" | "first" })}>
+              <option value="any">Wait for each, run if any was taken</option>
+              <option value="all">Run only if every one was taken</option>
+              <option value="first">Run as soon as one is taken</option>
+            </Select>
+          </Field>
+        ) : null}
+      </Fold>
 
       {step.kind === "stop" ? null : (
-        <section className="flex flex-col gap-1.5" aria-label="Loop">
-          <span className="text-[13px] font-semibold">Loop</span>
-          {step.loop ? (
-            <button type="button" onClick={onSelectLoop} className="flex w-full items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-left text-[13px] hover:border-line-strong">
-              <span className="min-w-0 flex-1 truncate">
-                Back to {titleOf(draft.workflow.steps.find((x) => x.key === step.loop!.to) ?? step)} · {loopLabel(step.loop)}
-              </span>
-              <span className="text-xs text-muted">Edit</span>
-            </button>
-          ) : (
-            <Button
-              size="sm"
-              className="self-start"
-              onClick={() => {
-                onLoop(newLoop(step.key));
-                onSelectLoop();
-              }}
-            >
-              Repeat until…
-            </Button>
-          )}
-        </section>
+        <Fold title="Loop" summary={step.loop ? loopLabel(step.loop) : "None"}>
+          <section className="flex flex-col gap-1.5" aria-label="Loop">
+            {step.loop ? (
+              <button
+                type="button"
+                onClick={onSelectLoop}
+                className="flex w-full items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-left text-[13px] hover:border-line-strong"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  Back to {titleOf(draft.workflow.steps.find((x) => x.key === step.loop!.to) ?? step)} · {loopLabel(step.loop)}
+                </span>
+                <span className="text-xs text-muted">Edit</span>
+              </button>
+            ) : (
+              <Button
+                size="sm"
+                className="self-start"
+                onClick={() => {
+                  onLoop(newLoop(step.key));
+                  onSelectLoop();
+                }}
+              >
+                Repeat until…
+              </Button>
+            )}
+          </section>
+        </Fold>
       )}
 
-      {incoming.length > 1 ? (
-        <Field label="When several connectors arrive" htmlFor={`${keyId}-join`}>
-          <Select id={`${keyId}-join`} value={step.join ?? "any"} onChange={(e) => onChange({ ...step, join: e.target.value as "any" | "all" | "first" })}>
-            <option value="any">Wait for each, run if any was taken</option>
-            <option value="all">Run only if every one was taken</option>
-            <option value="first">Run as soon as one is taken</option>
-          </Select>
-        </Field>
-      ) : null}
-
-      <div className="flex flex-col gap-2 text-[13px]">
-        {step.kind === "role" || step.kind === "tool" || step.kind === "lookup" || step.kind === "agent" || step.kind === "automation" ? (
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={step.optional} onChange={(e) => onChange({ ...step, optional: e.target.checked })} />
-            Skip this step when its role has no node
-          </label>
-        ) : null}
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={!!step.disabled}
-            onChange={(e) => {
-              const { disabled: _d, ...rest } = step;
-              onChange(e.target.checked ? ({ ...rest, disabled: true } as Step) : (rest as Step));
-            }}
+      <Fold title="Key and switches" summary={<span className="font-mono">{step.key}</span>}>
+        <Field label="Step key" htmlFor={keyId} help={keyError ?? "Other steps read this step's output as {{steps.key.output}}. Renaming updates them."}>
+          <Input
+            id={keyId}
+            value={key}
+            aria-invalid={!!keyError}
+            onChange={(e) => setKey(e.target.value.toLowerCase())}
+            onBlur={commitKey}
+            onKeyDown={(e) => e.key === "Enter" && commitKey()}
+            className="font-mono text-[13px]"
           />
-          Turn off: skip this step and pass its input on
-        </label>
-        {isResult && draft.workflow.output !== step.key ? <p className="m-0 text-xs text-muted">This step's output is the task's result, because it is the last one that writes.</p> : null}
-      </div>
+        </Field>
+
+        <div className="flex flex-col gap-2 text-[13px]">
+          {step.kind === "role" || step.kind === "tool" || step.kind === "lookup" || step.kind === "agent" || step.kind === "automation" ? (
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={step.optional} onChange={(e) => onChange({ ...step, optional: e.target.checked })} />
+              Skip this step when its role has no node
+            </label>
+          ) : null}
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={!!step.disabled}
+              onChange={(e) => {
+                const { disabled: _d, ...rest } = step;
+                onChange(e.target.checked ? ({ ...rest, disabled: true } as Step) : (rest as Step));
+              }}
+            />
+            Turn off: skip this step and pass its input on
+          </label>
+          {isResult && draft.workflow.output !== step.key ? (
+            <p className="m-0 text-xs text-muted">This step's output is the task's result, because it is the last one that writes.</p>
+          ) : null}
+        </div>
+      </Fold>
 
       <Button variant="danger" size="sm" className="self-start" onClick={onDelete}>
         Delete step
@@ -476,7 +534,12 @@ function RoleFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract
       <TemplateField label="Prompt" value={step.prompt} onChange={(prompt) => onChange({ ...step, prompt })} refs={refsFor(draft, step.key)} rows={6} />
       <div className="grid grid-cols-2 gap-2.5">
         <Field label="Most output tokens" htmlFor={tokId}>
-          <Input id={tokId} inputMode="numeric" value={String(step.maxTokens)} onChange={(e) => onChange({ ...step, maxTokens: Number(e.target.value.replace(/\D/g, "")) || 16 })} />
+          <Input
+            id={tokId}
+            inputMode="numeric"
+            value={String(step.maxTokens)}
+            onChange={(e) => onChange({ ...step, maxTokens: Number(e.target.value.replace(/\D/g, "")) || 16 })}
+          />
         </Field>
         <Field label="Output" htmlFor={`${tokId}-o`}>
           <Select id={`${tokId}-o`} value={step.output} onChange={(e) => onChange({ ...step, output: e.target.value as "text" | "json" })}>
@@ -521,11 +584,16 @@ function ToolFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract
       <RolePicker ws={ws} port="tool@1" value={step.role} onChange={(role) => onChange({ ...step, role })} />
       {role ? <RoleSetup key={`${role.key}:${role.connectionId}:${role.model}`} ws={ws} role={role} /> : null}
       <section className="flex flex-col gap-2" aria-label="Tool arguments">
-        <span className="text-[13px] font-semibold">Arguments</span>
+        <span className="text-[13px] font-medium">Arguments</span>
         {args.map(([k, v], i) => (
           <div key={i} className="flex flex-col gap-1 rounded-[10px] border border-line p-2.5">
             <div className="flex gap-2">
-              <Input aria-label={`Argument ${i + 1} name`} value={k} onChange={(e) => setArgs(args.map((a, j) => (j === i ? [e.target.value.replace(/\s/g, ""), a[1]] : a)))} className="!h-8 font-mono text-[12px]" />
+              <Input
+                aria-label={`Argument ${i + 1} name`}
+                value={k}
+                onChange={(e) => setArgs(args.map((a, j) => (j === i ? [e.target.value.replace(/\s/g, ""), a[1]] : a)))}
+                className="!h-8 font-mono text-[12px]"
+              />
               <Button size="sm" variant="ghost" onClick={() => setArgs(args.filter((_, j) => j !== i))}>
                 Remove
               </Button>
@@ -542,17 +610,36 @@ function ToolFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract
 }
 
 /** Named values a step sends on, each a template: tool arguments, agent data, workflow inputs. */
-function NamedValues({ draft, stepKey, label, noun, values, onChange }: { draft: Draft; stepKey: string; label: string; noun: string; values: Record<string, string>; onChange: (v: Record<string, string>) => void }) {
+function NamedValues({
+  draft,
+  stepKey,
+  label,
+  noun,
+  values,
+  onChange,
+}: {
+  draft: Draft;
+  stepKey: string;
+  label: string;
+  noun: string;
+  values: Record<string, string>;
+  onChange: (v: Record<string, string>) => void;
+}) {
   const list = Object.entries(values);
   const set = (next: [string, string][]) => onChange(Object.fromEntries(next));
   return (
     <section className="flex flex-col gap-2" aria-label={label}>
-      <span className="text-[13px] font-semibold">{label}</span>
+      <span className="text-[13px] font-medium">{label}</span>
       {list.length === 0 ? <p className="m-0 text-xs text-muted">None.</p> : null}
       {list.map(([k, v], i) => (
         <div key={i} className="flex flex-col gap-1 rounded-[10px] border border-line p-2.5">
           <div className="flex gap-2">
-            <Input aria-label={`${noun} ${i + 1} name`} value={k} onChange={(e) => set(list.map((a, j) => (j === i ? [e.target.value.replace(/\s/g, ""), a[1]] : a)))} className="!h-8 font-mono text-[12px]" />
+            <Input
+              aria-label={`${noun} ${i + 1} name`}
+              value={k}
+              onChange={(e) => set(list.map((a, j) => (j === i ? [e.target.value.replace(/\s/g, ""), a[1]] : a)))}
+              className="!h-8 font-mono text-[12px]"
+            />
             <Button size="sm" variant="ghost" onClick={() => set(list.filter((_, j) => j !== i))}>
               Remove
             </Button>
@@ -640,7 +727,7 @@ function ApprovalFields({ draft, step, before, onChange }: { draft: Draft; step:
       </Field>
       <TemplateField label="Show the approver" value={step.show} onChange={(show) => onChange({ ...step, show })} refs={refsFor(draft, step.key)} />
       <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-        <legend className="mb-1 p-0 text-[13px] font-semibold">If they ask for changes, re-run</legend>
+        <legend className="mb-1 p-0 text-[13px] font-medium">If they ask for changes, re-run</legend>
         {before.length === 0 ? <p className="m-0 text-xs text-muted">No earlier steps. Connect one first.</p> : null}
         {before.map((k) => (
           <label key={k} className="flex items-center gap-2 text-[13px]">
@@ -670,14 +757,32 @@ const REPEATS = [
   { value: "until", label: "Until" },
 ] as const;
 
-function WorkspaceFields({ draft, step, ws, targets, onChange }: { draft: Draft; step: WorkspaceStep; ws: WorkspaceDetailDto; targets: CallTargetDto[]; onChange: (s: Step) => void }) {
+function WorkspaceFields({
+  draft,
+  step,
+  ws,
+  targets,
+  onChange,
+}: {
+  draft: Draft;
+  step: WorkspaceStep;
+  ws: WorkspaceDetailDto;
+  targets: CallTargetDto[];
+  onChange: (s: Step) => void;
+}) {
   const wsId = useId();
   const ttId = useId();
   const untilId = useId();
   const self = step.workspace === "self" || step.workspace === ws.id;
   const target = targets.find((t) => t.workspaceId === (self ? ws.id : step.workspace));
   // In this workspace, the task type being edited is the draft itself, saved or not.
-  const own = { key: draft.key, name: `${draft.name || draft.key} (this one)`, description: draft.description, inputFields: draft.inputFields, steps: draft.workflow.steps.map((s) => ({ key: s.key, kind: s.kind, label: titleOf(s) })) };
+  const own = {
+    key: draft.key,
+    name: `${draft.name || draft.key} (this one)`,
+    description: draft.description,
+    inputFields: draft.inputFields,
+    steps: draft.workflow.steps.map((s) => ({ key: s.key, kind: s.kind, label: titleOf(s) })),
+  };
   const taskTypes = self ? [own, ...(target?.taskTypes ?? []).filter((t) => t.key !== draft.key)] : (target?.taskTypes ?? []);
   const called = taskTypes.find((t) => t.key === step.taskType);
   const recursive = self && step.taskType === draft.key;
@@ -750,7 +855,7 @@ function WorkspaceFields({ draft, step, ws, targets, onChange }: { draft: Draft;
             </Select>
           </Field>
           <section className="flex flex-col gap-2.5" aria-label="Sub-task brief">
-            <span className="text-[13px] font-semibold">Its brief</span>
+            <span className="text-[13px] font-medium">Its brief</span>
             {called.inputFields.map((f) => (
               <TemplateField
                 key={f.key}
@@ -766,7 +871,7 @@ function WorkspaceFields({ draft, step, ws, targets, onChange }: { draft: Draft;
       ) : null}
 
       <section className="flex flex-col gap-2.5" aria-label="Repeat">
-        <span className="text-[13px] font-semibold">How many runs</span>
+        <span className="text-[13px] font-medium">How many runs</span>
         <Segmented
           label="How many runs"
           value={mode}
@@ -785,8 +890,20 @@ function WorkspaceFields({ draft, step, ws, targets, onChange }: { draft: Draft;
         />
         {step.repeat?.mode === "times" ? (
           <div className="grid grid-cols-2 gap-2.5">
-            <NumberField label="Runs" value={step.repeat.count} min={1} max={50} onChange={(count) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "times" }>), count })} />
-            <NumberField label="At once" value={step.repeat.parallel} min={1} max={10} onChange={(parallel) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "times" }>), parallel })} />
+            <NumberField
+              label="Runs"
+              value={step.repeat.count}
+              min={1}
+              max={50}
+              onChange={(count) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "times" }>), count })}
+            />
+            <NumberField
+              label="At once"
+              value={step.repeat.parallel}
+              min={1}
+              max={10}
+              onChange={(parallel) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "times" }>), parallel })}
+            />
           </div>
         ) : null}
         {step.repeat?.mode === "each" ? (
@@ -801,17 +918,39 @@ function WorkspaceFields({ draft, step, ws, targets, onChange }: { draft: Draft;
               help="A JSON array, or one item per line. Each run reads its item as {{loop.item}}."
             />
             <div className="grid grid-cols-2 gap-2.5">
-              <NumberField label="Most items" value={step.repeat.max} min={1} max={100} onChange={(max) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "each" }>), max })} />
-              <NumberField label="At once" value={step.repeat.parallel} min={1} max={10} onChange={(parallel) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "each" }>), parallel })} />
+              <NumberField
+                label="Most items"
+                value={step.repeat.max}
+                min={1}
+                max={100}
+                onChange={(max) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "each" }>), max })}
+              />
+              <NumberField
+                label="At once"
+                value={step.repeat.parallel}
+                min={1}
+                max={10}
+                onChange={(parallel) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "each" }>), parallel })}
+              />
             </div>
           </>
         ) : null}
         {step.repeat?.mode === "until" ? (
           <>
             <Field label="Stop when the output contains" htmlFor={`${untilId}-stop`} help="Runs one after another. Each run reads the one before as {{loop.previous}}.">
-              <Input id={`${untilId}-stop`} value={step.repeat.stopWhen} onChange={(e) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "until" }>), stopWhen: e.target.value })} />
+              <Input
+                id={`${untilId}-stop`}
+                value={step.repeat.stopWhen}
+                onChange={(e) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "until" }>), stopWhen: e.target.value })}
+              />
             </Field>
-            <NumberField label="Most runs" value={step.repeat.max} min={1} max={20} onChange={(max) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "until" }>), max })} />
+            <NumberField
+              label="Most runs"
+              value={step.repeat.max}
+              min={1}
+              max={20}
+              onChange={(max) => setRepeat({ ...(step.repeat as Extract<Repeat, { mode: "until" }>), max })}
+            />
           </>
         ) : null}
         {step.repeat && step.repeat.mode !== "until" ? <p className="m-0 text-xs text-muted">The output is a JSON list of every run's output, in order.</p> : null}

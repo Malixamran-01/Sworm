@@ -50,6 +50,83 @@ const screens: { name: string; path: () => string; then?: (page: Page) => Promis
   { name: "New workspace, import", path: () => "/workspaces/new", then: (p) => p.getByRole("button", { name: "Import a package" }).click() },
   { name: "Workspace tasks", path: () => `/workspaces/${ids().workspaceId}` },
   { name: "Task panel", path: () => `/workspaces/${ids().workspaceId}/tasks/${ids().taskId}` },
+  // Shortcuts (right-click menus and the windows they open) and the composer.
+  { name: "Workspace tasks, composer open", path: () => `/workspaces/${ids().workspaceId}`, then: (p) => p.getByRole("button", { name: /^Start a task in/ }).click() },
+  {
+    name: "Workspace tasks, row menu",
+    path: () => `/workspaces/${ids().workspaceId}`,
+    then: (p) => p.getByRole("button", { name: /^More for / }).first().click(),
+  },
+  {
+    name: "Workspace tasks, schedule",
+    path: () => `/workspaces/${ids().workspaceId}`,
+    then: async (p) => {
+      await p.getByRole("button", { name: /^More for / }).first().click();
+      await p.getByRole("menuitem", { name: /Repeat on a schedule/ }).click();
+      await expect(p.getByRole("dialog", { name: "Repeat on a schedule" })).toBeVisible();
+    },
+  },
+  {
+    name: "Workspace actions menu",
+    path: () => `/workspaces/${ids().workspaceId}`,
+    then: (p) => p.getByRole("button", { name: "Workspace settings, team and actions" }).click(),
+  },
+  { name: "Connections, add window", path: () => "/connections", then: (p) => p.getByRole("button", { name: "Add a connection" }).click() },
+  // The app catalogue: a shelf, one app's connect form, and adding your own.
+  {
+    name: "Connections, catalogue shelf",
+    path: () => "/connections",
+    then: async (p) => {
+      await p.getByRole("button", { name: "Add a connection" }).click();
+      const rail = p.getByRole("navigation", { name: "Shelves" });
+      // Phones get a shelf menu instead of the rail.
+      if (await rail.isVisible()) await rail.getByRole("button", { name: /^Chat and email/ }).click();
+      else {
+        await p.getByRole("button", { name: /^Shelf/ }).click();
+        await p.getByRole("option", { name: "Chat and email" }).or(p.getByRole("menuitemradio", { name: "Chat and email" })).first().click();
+      }
+      await expect(p.getByRole("list", { name: "Apps" }).getByRole("button").first()).toBeVisible();
+    },
+  },
+  {
+    name: "Connections, connect an app",
+    path: () => "/connections",
+    then: async (p) => {
+      await p.getByRole("button", { name: "Add a connection" }).click();
+      await p.getByRole("searchbox", { name: "Search apps" }).fill("gmail");
+      await p.getByRole("list", { name: "Apps" }).getByRole("button", { name: /^Gmail/ }).click();
+      await expect(p.getByRole("button", { name: "Sign in with Gmail" })).toBeVisible();
+    },
+  },
+  {
+    name: "Connections, local models",
+    path: () => "/connections",
+    then: async (p) => {
+      await p.getByRole("button", { name: "Add a connection" }).click();
+      await p.getByRole("searchbox", { name: "Search apps" }).fill("local models");
+      await p.getByRole("list", { name: "Apps" }).getByRole("button", { name: /^Local models/ }).click();
+      await expect(p.getByRole("heading", { name: "Models on this computer" })).toBeVisible({ timeout: 15_000 });
+    },
+  },
+  {
+    name: "Connections, Ollama",
+    path: () => "/connections",
+    then: async (p) => {
+      await p.getByRole("button", { name: "Add a connection" }).click();
+      await p.getByRole("searchbox", { name: "Search apps" }).fill("ollama");
+      await p.getByRole("list", { name: "Apps" }).getByRole("button", { name: /^Ollama/ }).click();
+      await expect(p.getByText(/Ollama .*is running|Ollama is installed|not installed|Could not reach Ollama/).first()).toBeVisible({ timeout: 15_000 });
+    },
+  },
+  {
+    name: "Connections, add your own",
+    path: () => "/connections",
+    then: async (p) => {
+      await p.getByRole("button", { name: "Add a connection" }).click();
+      await p.getByRole("button", { name: "Add your own" }).click();
+      await expect(p.getByRole("button", { name: "Add to your catalogue" })).toBeVisible();
+    },
+  },
   { name: "Trace", path: () => `/workspaces/${ids().workspaceId}/tasks/${ids().taskId}/trace` },
   {
     name: "Trace, step open",
@@ -59,6 +136,12 @@ const screens: { name: string; path: () => string; then?: (page: Page) => Promis
   { name: "Insights", path: () => "/insights" },
   { name: "Insights, spend as a table", path: () => "/insights", then: (p) => p.getByRole("button", { name: "Show as table" }).click() },
   { name: "Insights, audit trail", path: () => "/insights", then: (p) => p.getByRole("tab", { name: "Audit trail" }).click() },
+  { name: "Insights, map", path: () => "/insights", then: (p) => p.getByRole("tab", { name: "Map" }).click() },
+  {
+    name: "Workspace settings, new trigger",
+    path: () => `/workspaces/${ids().workspaceId}/settings`,
+    then: (p) => p.getByRole("button", { name: "Add a trigger" }).click(),
+  },
   { name: "Team", path: () => `/workspaces/${ids().workspaceId}/team` },
   { name: "Workflows", path: () => `/workspaces/${ids().workspaceId}/workflows` },
   // The node editor (WF-007): the task type panel, a selected step, and a workspace step's settings.
@@ -90,6 +173,7 @@ const screens: { name: string; path: () => string; then?: (page: Page) => Promis
       await p.getByRole("button", { name: /^Respond/ }).first().click();
       await p.getByRole("button", { name: "+ Add" }).click();
       await p.getByRole("button", { name: /^Text/ }).click();
+      await p.locator("summary", { hasText: "Runs after and connectors" }).click();
       await p.getByRole("button", { name: /^From Respond/ }).click();
       await p.getByRole("button", { name: "Only if" }).click();
     },
@@ -109,6 +193,7 @@ const screens: { name: string; path: () => string; then?: (page: Page) => Promis
     path: () => `/workspaces/${ids().workspaceId}/workflows/new`,
     then: async (p) => {
       await p.getByRole("button", { name: /^Respond/ }).first().click();
+      await p.locator("summary", { hasText: "Loop" }).click();
       await p.getByRole("button", { name: "Repeat until…" }).click();
     },
   },

@@ -1,0 +1,22 @@
+# Demo overlay for presentations: run with
+#   docker compose -f compose.yaml -f compose.demo.yaml up -d --build
+#   node scripts/demo-seed.mjs
+# It adds a notes folder for the knowledge module, lets the sample agent run as a sidecar, and shows
+# Local models the models Ollama has on this computer (read-only), with room to run them.
+services:
+  conclave:
+    environment:
+      # The sample agent from modules/sample-agent, started as a sidecar (inside the container, the repo is at /app).
+      CONCLAVE_SIDECARS: "node --import tsx modules/sample-agent/src/serve.ts --stdio"
+      # The demo notes, read-only, for "Notes folder" connections.
+      CONCLAVE_KNOWLEDGE_DIR: /knowledge
+      # Lets the seed script set up the owner without reading the log.
+      CONCLAVE_SETUP_CODE: ${CONCLAVE_SETUP_CODE:-}
+      # Local models: Ollama's store from the host, read-only. Downloads go to /data/models.
+      CONCLAVE_MODEL_DIRS: /models/ollama
+    volumes:
+      - ./demo/knowledge:/knowledge:ro
+      # Set OLLAMA_MODELS_DIR if Ollama keeps its models elsewhere.
+      - ${OLLAMA_MODELS_DIR:-~/.ollama/models}:/models/ollama:ro
+    # An 8B model needs about 6 GB on the CPU.
+    mem_limit: 12g

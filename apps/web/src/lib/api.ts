@@ -37,9 +37,27 @@ import type {
   TraceDto,
   UsageInsightsDto,
   AuditPageDto,
+  ExecutionMapDto,
+  TriggerDto,
+  TriggerInput,
+  TriggerSchedule,
   PolicyEffect,
   PolicyRuleDto,
   WorkspacePoliciesDto,
+  PluginDto,
+  PluginPageDto,
+  CustomPluginInput,
+  LocalModelsDto,
+  LocalBenchmarkDto,
+  LocalHardwareDto,
+  HubSuggestionsDto,
+  LocalModelSettings,
+  LocalFitDto,
+  LocalRunningDto,
+  HubModelDto,
+  HubRepoDto,
+  LocalDownloadDto,
+  RunnerStatusDto,
 } from "@conclave/contract";
 
 /** A paired Local Bridge device (SRS 8.8), with whether it is connected now. */
@@ -138,8 +156,36 @@ export const api = {
   removeModule: (id: string) => request<void>("DELETE", `/v1/modules/uploads/${id}`),
 
   connections: () => request<ConnectionDto[]>("GET", "/v1/connections"),
-  createConnection: (body: { moduleId: string; name: string; values: Record<string, unknown>; spendLimitUsd?: number | null }) =>
+  plugins: (query: { q?: string; category?: string; source?: "featured" | "custom" | "directory"; cursor?: string }) => {
+    const qs = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => !!e[1]));
+    return request<PluginPageDto>("GET", `/v1/plugins${qs.size ? `?${qs}` : ""}`);
+  },
+  pluginMeta: () => request<{ directory: boolean; redirectUri: string }>("GET", "/v1/plugins/meta"),
+  addPlugin: (body: CustomPluginInput) => request<PluginDto>("POST", "/v1/plugins", body),
+  removePlugin: (id: string) => request<void>("DELETE", `/v1/plugins/${encodeURIComponent(id)}`),
+  // Local models run by Conclave, and Ollama's state.
+  localModels: (rescan = false) => request<LocalModelsDto>("GET", `/v1/local/models${rescan ? "?rescan=1" : ""}`),
+  localFit: (modelId: string, settings: LocalModelSettings) => request<LocalFitDto>("POST", "/v1/local/models/fit", { modelId, settings }),
+  deleteLocalModel: (id: string) => request<void>("DELETE", `/v1/local/models/${encodeURIComponent(id)}`),
+  localRunning: () => request<LocalRunningDto[]>("GET", "/v1/local/running"),
+  unloadLocalModel: (modelId: string) => request<{ unloaded: boolean }>("POST", "/v1/local/running/unload", { modelId }),
+  warmLocalModel: (modelId: string, settings: LocalModelSettings) => request<LocalRunningDto>("POST", "/v1/local/models/load", { modelId, settings }),
+  benchmarkLocalModel: (modelId: string, settings: LocalModelSettings) => request<LocalBenchmarkDto>("POST", "/v1/local/models/benchmark", { modelId, settings }),
+  localBenchmarks: () => request<LocalBenchmarkDto[]>("GET", "/v1/local/benchmarks"),
+  setLocalBackend: (backend: string) => request<LocalHardwareDto>("PUT", "/v1/local/engine", { backend }),
+  checkLocalBackends: () => request<LocalHardwareDto>("POST", "/v1/local/engine/check"),
+  hubSuggestions: () => request<HubSuggestionsDto>("GET", "/v1/local/hub/suggestions"),
+  hubSearch: (q: string) => request<HubModelDto[]>("GET", `/v1/local/hub?q=${encodeURIComponent(q)}`),
+  hubRepo: (repo: string) => request<HubRepoDto>("GET", `/v1/local/hub/${repo.split("/").map(encodeURIComponent).join("/")}`),
+  downloads: () => request<LocalDownloadDto[]>("GET", "/v1/local/downloads"),
+  startDownload: (repo: string, file: string) => request<LocalDownloadDto>("POST", "/v1/local/downloads", { repo, file }),
+  cancelDownload: (id: string) => request<void>("DELETE", `/v1/local/downloads/${id}`),
+  ollamaStatus: (host?: string) => request<RunnerStatusDto>("GET", `/v1/local/ollama${host ? `?host=${encodeURIComponent(host)}` : ""}`),
+  startOllama: (host?: string) => request<RunnerStatusDto>("POST", "/v1/local/ollama/start", host ? { host } : {}),
+  startOAuth: (connectionId: string) => request<{ authorizeUrl: string }>("POST", `/v1/connections/${connectionId}/oauth`),
+  createConnection: (body: { moduleId: string; name: string; values: Record<string, unknown>; spendLimitUsd?: number | null; pluginId?: string | null }) =>
     request<ConnectionDto>("POST", "/v1/connections", body),
+  updateConnection: (id: string, body: { name?: string; values?: Record<string, unknown>; spendLimitUsd?: number | null }) => request<ConnectionDto>("PATCH", `/v1/connections/${id}`, body),
   testConnection: (id: string) => request<ConnectionTestDto>("POST", `/v1/connections/${id}/test`),
   setConnectionDisabled: (id: string, disabled: boolean) => request<ConnectionDto>("POST", `/v1/connections/${id}/${disabled ? "disable" : "enable"}`),
   deleteConnection: (id: string) => request<void>("DELETE", `/v1/connections/${id}`),
@@ -168,6 +214,8 @@ export const api = {
   composeWorkspace: (answers: BuilderAnswers) => request<TemplateDto>("POST", "/v1/workspaces/compose", answers),
   assignRole: (workspaceId: string, roleKey: string, body: { connectionId: string | null; model: string | null; effort?: string | null }) =>
     request<WorkspaceDetailDto>("PUT", `/v1/workspaces/${workspaceId}/roles/${roleKey}`, body),
+  renameWorkspace: (workspaceId: string, body: { name?: string; description?: string }) => request<WorkspaceDetailDto>("PATCH", `/v1/workspaces/${workspaceId}`, body),
+  deleteWorkspace: (workspaceId: string) => request<void>("DELETE", `/v1/workspaces/${workspaceId}`),
   updateBudget: (workspaceId: string, body: { taskUsd?: number; monthUsd?: number }) =>
     request<WorkspaceDetailDto>("PATCH", `/v1/workspaces/${workspaceId}/budget`, body),
   exportWorkspace: (workspaceId: string) => request<unknown>("GET", `/v1/workspaces/${workspaceId}/export`),
@@ -205,6 +253,14 @@ export const api = {
     request<RunDetailDto>("POST", `/v1/workspaces/${workspaceId}/tasks`, { taskTypeId, brief }, { "idempotency-key": crypto.randomUUID() }),
   /** The whole tree a task belongs to, as one trace. */
   trace: (id: string) => request<TraceDto>("GET", `/v1/tasks/${id}/trace`),
+  executionMap: (days: number) => request<ExecutionMapDto>("GET", `/v1/insights/map?days=${days}`),
+  // Schedules and webhooks that start tasks.
+  triggers: (workspaceId: string) => request<TriggerDto[]>("GET", `/v1/workspaces/${workspaceId}/triggers`),
+  createTrigger: (workspaceId: string, body: TriggerInput) => request<{ trigger: TriggerDto; hookPath: string | null }>("POST", `/v1/workspaces/${workspaceId}/triggers`, body),
+  updateTrigger: (workspaceId: string, id: string, body: { name?: string; enabled?: boolean; schedule?: TriggerSchedule; brief?: Record<string, string> }) =>
+    request<TriggerDto>("PATCH", `/v1/workspaces/${workspaceId}/triggers/${id}`, body),
+  deleteTrigger: (workspaceId: string, id: string) => request<void>("DELETE", `/v1/workspaces/${workspaceId}/triggers/${id}`),
+  fireTrigger: (workspaceId: string, id: string) => request<{ runId: string }>("POST", `/v1/workspaces/${workspaceId}/triggers/${id}/fire`),
   usage: (days: number) => request<UsageInsightsDto>("GET", `/v1/insights/usage?days=${days}`),
   audit: (opts: { area?: string; before?: string } = {}) => {
     const q = new URLSearchParams({ ...(opts.area ? { area: opts.area } : {}), ...(opts.before ? { before: opts.before } : {}) }).toString();

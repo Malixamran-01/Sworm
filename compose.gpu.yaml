@@ -1,0 +1,13 @@
+# NVIDIA GPU for Local models. Needs the NVIDIA driver on the host (Docker Desktop with WSL 2, or the
+# NVIDIA Container Toolkit on Linux), and an image built with the GPU builds kept:
+#   docker compose -f compose.yaml -f compose.gpu.yaml build --build-arg LLAMA_GPU=keep conclave
+#   docker compose -f compose.yaml -f compose.gpu.yaml up -d
+services:
+  conclave:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

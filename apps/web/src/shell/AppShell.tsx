@@ -58,7 +58,7 @@ export function AppShell() {
           >
             <MenuIcon />
           </button>
-          <span className="flex-1 text-base font-bold">Conclave</span>
+          <span className="flex-1 text-base font-medium">Conclave</span>
           <button type="button" aria-label="Search or run a command" onClick={() => setPalette(true)} className="flex h-10 w-10 items-center justify-center rounded-lg text-ink-2 hover:bg-line-soft">
             <SearchIcon size={18} />
           </button>

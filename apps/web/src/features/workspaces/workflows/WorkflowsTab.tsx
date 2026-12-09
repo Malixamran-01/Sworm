@@ -68,7 +68,7 @@ export function WorkflowsTab() {
                 <div className="flex flex-col items-center">
                   <span
                     className={cx(
-                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium",
                       s.kind === "approval" ? "bg-warn-soft text-warn-ink" : s.kind === "tool" ? "bg-line-soft text-ink-2" : s.kind === "workspace" ? "bg-line-soft text-ink" : "bg-accent-tint text-accent-ink",
                     )}
                   >

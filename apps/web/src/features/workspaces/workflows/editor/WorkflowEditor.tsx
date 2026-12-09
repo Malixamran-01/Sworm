@@ -1,9 +1,11 @@
-import { edgesOf, needKey, renameStep, taskTypeTemplateSchema, wouldCycle, type Step, type StepKind } from "@conclave/contract";
+import { edgesOf, needKey, renameStep, taskTypeTemplateSchema, wouldCycle, type ConnectionDto, type Step, type StepKind, type ToolInfo } from "@conclave/contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../../../lib/api";
-import { Button, ErrorNote, Pill } from "../../../../ui";
+import { Button, ErrorNote, HoverCard, MenuButton, Modal, useScrollLock, type MenuItem } from "../../../../ui";
+import { useCan } from "../../../../lib/auth";
+import { PluginCatalog } from "../../../connections/PluginCatalog";
 import { useWorkspace } from "../../WorkspaceLayout";
 import { Canvas, type Selection } from "./Canvas";
 import {
@@ -25,11 +27,12 @@ import {
   setLoop,
   setNotes,
   titleOf,
+  uniqueKey,
   updateEdge,
   type Draft,
 } from "./graph";
 import { StepPanel, TaskTypePanel } from "./Inspector";
-import { AddMenu } from "./AddMenu";
+import { AddMenu, toolLabel } from "./AddMenu";
 import { ConnectorPanel, LoopPanel } from "./Logic";
 
 interface History {
@@ -49,11 +52,19 @@ export function WorkflowEditor() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const targets = useQuery({ queryKey: ["call-targets"], queryFn: api.callTargets });
+  const connections = useQuery({ queryKey: ["connections"], queryFn: api.connections });
+  const canConnect = useCan("connection:manage");
+  // Connecting an app from the editor: the catalogue window, then straight to the new app's tools.
+  const [browsing, setBrowsing] = useState(false);
+  const [openApp, setOpenApp] = useState<ConnectionDto | null>(null);
+  const openedApp = useCallback(() => setOpenApp(null), []);
+  const [appError, setAppError] = useState<unknown>(null);
   const [h, setH] = useState<History | null>(null);
   const [selected, setSelected] = useState<Selection>(null);
   const [reveal, setReveal] = useState<{ key: string; n: number } | null>(null);
   // Full screen hides the app and workspace chrome, so the canvas gets the whole window.
   const [full, setFull] = useState(false);
+  useScrollLock(full);
   useEffect(() => {
     if (!full) return;
     const esc = (e: KeyboardEvent) => {
@@ -198,6 +209,42 @@ export function WorkflowEditor() {
     setSelected({ type: "step", key: step.key });
     setReveal((r) => ({ key: step.key, n: (r?.n ?? 0) + 1 }));
   };
+  /** A step that calls one tool of a connected app: a role filled by that app and tool, made once and reused. */
+  const addApp = async (app: ConnectionDto, tool: ToolInfo) => {
+    setAppError(null);
+    try {
+      let role = w.roles.find((r) => r.port === "tool@1" && r.connectionId === app.id && r.model === tool.name);
+      if (!role) {
+        const made = await api.createRole(w.id, { name: `${app.name}: ${toolLabel(tool.name)}`.slice(0, 80), port: "tool@1", description: tool.description?.slice(0, 300) ?? "" });
+        const fresh = made.roles.find((r) => !w.roles.some((o) => o.key === r.key))!;
+        const filled = await api.assignRole(w.id, fresh.key, { connectionId: app.id, model: tool.name });
+        qc.setQueryData(["workspace", w.id], filled);
+        role = filled.roles.find((r) => r.key === fresh.key)!;
+      }
+      const after = selected?.type === "step" ? selected.key : null;
+      const base = makeStep("tool", draft.workflow, w.roles, after);
+      if (base.kind !== "tool") return;
+      const from = after ? `{{steps.${after}.output}}` : `{{input.${draft.inputFields[0]?.key ?? "request"}}}`;
+      const schema = (tool.inputSchema ?? {}) as { properties?: Record<string, { type?: string }>; required?: string[] };
+      const props = Object.entries(schema.properties ?? {});
+      const required = new Set(schema.required ?? []);
+      // The first text input takes what came before; the rest start empty, required ones first.
+      const firstText = props.find(([k, v]) => required.has(k) && (v.type === "string" || !v.type))?.[0] ?? props.find(([, v]) => v.type === "string")?.[0];
+      const args: Record<string, string> = {};
+      for (const [k] of [...props].sort(([a], [b]) => Number(required.has(b)) - Number(required.has(a))).slice(0, 12)) args[k] = k === firstText ? from : "";
+      const slug = tool.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(\d)/, "t$1") || "tool";
+      const step = { ...base, key: uniqueKey(draft.workflow, slug.slice(0, 32)), role: role.key, args };
+      const anchor = after ? draft.workflow.layout[after] : null;
+      const start = anchor ? { x: anchor.x + NODE_W + 60, y: anchor.y } : { x: (draft.workflow.layout._brief?.x ?? 40) + NODE_W + 60, y: bottomOf(draft) + 40 };
+      const pos = freeSpot(draft, start.x, start.y, NODE_W, nodeHeight(step));
+      apply((d) => moveNode({ ...d, workflow: { ...d.workflow, steps: [...d.workflow.steps, step] } }, step.key, pos));
+      setSelected({ type: "step", key: step.key });
+      setReveal((r) => ({ key: step.key, n: (r?.n ?? 0) + 1 }));
+    } catch (err) {
+      setAppError(err);
+    }
+  };
+  const apps = (connections.data ?? []).filter((c) => c.ports.includes("tool@1") && c.statusDetail !== "Disabled by the kill switch.");
   const addNote = () => {
     const id = `n${Date.now().toString(36)}`;
     const pos = freeSpot(draft, draft.workflow.layout._brief?.x ?? 40, bottomOf(draft) + 40, NOTE_W, 120);
@@ -208,21 +255,99 @@ export function WorkflowEditor() {
     apply((d) => removeStep(d, key));
     setSelected(null);
   };
+  /** The node's right-click menu. Each item is also in the step's settings on the right. */
+  const nodeMenu = (key: string): { title: string; items: MenuItem[] } => {
+    const s = draft.workflow.steps.find((x) => x.key === key);
+    if (!s) return { title: "", items: [] };
+    return {
+      title: titleOf(s),
+      items: [
+        { label: "Open settings", onSelect: () => setSelected({ type: "step", key }), hint: "Enter" },
+        ...(s.kind === "stop"
+          ? []
+          : [
+              s.loop
+                ? { label: "Edit the loop", onSelect: () => setSelected({ type: "loop", key }) }
+                : {
+                    label: "Repeat until…",
+                    onSelect: () => {
+                      apply((d) => setLoop(d, key, newLoop(key)));
+                      setSelected({ type: "loop", key });
+                    },
+                  },
+            ]),
+        {
+          label: s.disabled ? "Turn on" : "Turn off",
+          description: s.disabled ? undefined : "Skips it and passes its input on",
+          onSelect: () => {
+            const { disabled: _d, ...rest } = s;
+            apply((d) => replaceStep(d, key, s.disabled ? (rest as Step) : ({ ...rest, disabled: true } as Step)));
+          },
+          divider: true,
+        },
+        { label: "Delete step", onSelect: () => deleteStep(key), danger: true, divider: true, disabled: draft.workflow.steps.length === 1, hint: "Del" },
+      ],
+    };
+  };
   const step = selected?.type === "step" ? draft.workflow.steps.find((s) => s.key === selected.key) : undefined;
   const edge = selected?.type === "edge" ? edgesOf(draft.workflow).find((e) => e.from === selected.from && e.to === selected.to) : undefined;
   const looping = selected?.type === "loop" ? draft.workflow.steps.find((s) => s.key === selected.key && s.loop) : undefined;
   const canDelete = !isNew && w.taskTypes.length > 1;
 
   return (
-    <main className={full ? "fixed inset-0 z-40 flex flex-col overflow-y-auto bg-bg" : "flex flex-1 flex-col"}>
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-surface px-4 py-3 md:px-8">
+    <main className={full ? "fixed inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-bg lg:overflow-hidden" : "flex flex-1 flex-col lg:min-h-0"}>
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2 md:px-8">
         <Link to={`/workspaces/${w.id}/workflows`} className="text-[13px] text-muted no-underline hover:text-ink">
           ← Workflows
         </Link>
-        <h2 className="m-0 text-[15px] font-semibold">{draft.name || "Untitled"}</h2>
-        {dirty ? <Pill tone="warn">Not saved</Pill> : <Pill>Saved · v{w.version}</Pill>}
+        <h2 className="m-0 text-[15px] font-medium">{draft.name || "Untitled"}</h2>
+        {dirty ? <span className="text-[13px] text-warn-ink">Not saved</span> : <span className="text-[13px] text-muted">Saved · <span className="font-mono text-xs">v{w.version}</span></span>}
         <span className="flex-1" />
-        <AddMenu onAdd={add} onNote={addNote} after={selected?.type === "step" ? titleOf(draft.workflow.steps.find((s) => s.key === selected.key) ?? draft.workflow.steps[0]!) : null} />
+        <AddMenu
+          onAdd={add}
+          onNote={addNote}
+          after={selected?.type === "step" ? titleOf(draft.workflow.steps.find((s) => s.key === selected.key) ?? draft.workflow.steps[0]!) : null}
+          apps={apps}
+          onAddApp={(a, t) => void addApp(a, t)}
+          {...(canConnect ? { onBrowseApps: () => setBrowsing(true) } : {})}
+          openApp={openApp}
+          onOpenedApp={openedApp}
+        />
+        {issues.length ? (
+          <HoverCard
+            align="end"
+            width={320}
+            card={
+              <div className="flex flex-col gap-2">
+                <span className="text-warn-ink">Fix before saving</span>
+                <ul className="m-0 flex list-none flex-col gap-1 p-0 text-ink">
+                  {issues.map((i) => (
+                    <li key={i}>{i}</li>
+                  ))}
+                </ul>
+                <span className="text-xs text-muted">Click to jump to a step</span>
+              </div>
+            }
+          >
+            <MenuButton
+              label={`${issues.length} to fix before saving`}
+              title="Fix before saving"
+              width={320}
+              items={issues.map((i) => {
+                const target = draft.workflow.steps.find((st) => i.startsWith(`${titleOf(st)}:`));
+                return { label: i, onSelect: () => setSelected(target ? { type: "step", key: target.key } : { type: "brief" }) };
+              })}
+              className="press flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-warn-ink transition-colors hover:bg-raised"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+                <path d="M12 9v4M12 17h.01" />
+              </svg>
+              <span className="font-mono text-xs">{issues.length}</span>{" "}
+              <span className="max-sm:hidden">to fix</span>
+            </MenuButton>
+          </HoverCard>
+        ) : null}
         <Button size="sm" variant="ghost" onClick={undo} disabled={!h!.past.length} aria-keyshortcuts="Control+Z">
           Undo
         </Button>
@@ -236,23 +361,14 @@ export function WorkflowEditor() {
           {save.isPending ? "Saving…" : isNew ? "Create task type" : "Save"}
         </Button>
       </div>
-      {issues.length || save.error ? (
-        <div className="flex flex-col gap-2 border-b border-line bg-surface px-4 py-2.5 md:px-8">
-          {issues.length ? (
-            <div role="status" className="rounded-[10px] border border-warn-line bg-warn-soft px-3 py-2 text-[13px] text-warn-ink">
-              <p className="m-0 font-semibold">Fix before saving</p>
-              <ul className="m-0 pl-4">
-                {issues.map((i) => (
-                  <li key={i}>{i}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+      {save.error ? (
+        <div className="border-b border-line bg-surface px-4 py-2.5 md:px-8">
           <ErrorNote error={save.error} />
         </div>
       ) : null}
 
-      <div className={`flex flex-1 flex-col lg:min-h-[520px] lg:flex-none lg:flex-row ${full ? "lg:h-[calc(100vh-58px)]" : "lg:h-[calc(100vh-220px)]"}`}>
+      {/* The canvas and its settings fill what is left of the window, and only the settings column scrolls. */}
+      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
         <div className="h-[62vh] min-h-[420px] lg:h-auto lg:flex-1">
           <Canvas
             draft={draft}
@@ -271,13 +387,14 @@ export function WorkflowEditor() {
               setSelected({ type: "loop", key: from });
             }}
             onDelete={deleteStep}
+            nodeMenu={nodeMenu}
             describe={describe}
             warnings={warnings}
             fitKey={`${h!.for}:${full}`}
             reveal={reveal}
           />
         </div>
-        <aside aria-label={looping ? "Loop settings" : edge ? "Connector settings" : step ? `Settings for ${titleOf(step)}` : "Task type settings"} className="flex flex-col gap-4 border-t border-line bg-surface p-4 lg:w-[380px] lg:overflow-y-auto lg:border-t-0 lg:border-l">
+        <aside aria-label={looping ? "Loop settings" : edge ? "Connector settings" : step ? `Settings for ${titleOf(step)}` : "Task type settings"} className="flex flex-col gap-4 border-t border-line bg-surface p-4 lg:min-h-0 lg:w-[380px] lg:overflow-y-auto lg:overscroll-contain lg:border-t-0 lg:border-l">
           {looping ? (
             <LoopPanel
               key={`loop-${looping.key}`}
@@ -352,6 +469,23 @@ export function WorkflowEditor() {
           {step ? <p className="m-0 text-xs text-muted">Changes apply to new tasks once you save. Tasks already running keep the workflow they started with.</p> : null}
         </aside>
       </div>
+      {appError ? (
+        <div className="fixed right-4 bottom-4 z-50 max-w-sm">
+          <ErrorNote error={appError} />
+        </div>
+      ) : null}
+      <Modal open={browsing} onClose={() => setBrowsing(false)} label="Connect an app" width={980}>
+        <PluginCatalog
+          title="Connect an app"
+          onClose={() => setBrowsing(false)}
+          onConnected={(c) => {
+            setBrowsing(false);
+            void qc.invalidateQueries({ queryKey: ["connections"] });
+            // Apps with tools open straight to them; models and the rest are ready for roles.
+            if (c.ports.includes("tool@1")) setOpenApp(c);
+          }}
+        />
+      </Modal>
     </main>
   );
 }

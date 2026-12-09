@@ -1,7 +1,7 @@
 import { NodeCallError } from "@conclave/contract";
 import { runConformance, testCallContext } from "@conclave/module-sdk/conformance";
 import { describe, expect, it } from "vitest";
-import openaiCompatible from "./index";
+import openaiCompatible, { answerOf } from "./index";
 
 /** A recorded OpenAI-compatible server. */
 function fakeServer(opts: { usage?: boolean; status?: number } = {}) {
@@ -73,5 +73,13 @@ describe("OpenAI-compatible protocol dock", () => {
       expect(err).toBeInstanceOf(NodeCallError);
       expect(err.code).toBe(code);
     }
+  });
+});
+
+describe("answers from reasoning models", () => {
+  it("drops a leading think block and blank lines", () => {
+    expect(answerOf("<think>\nweighing it up\n</think>\n\n## Brief\nText")).toBe("## Brief\nText");
+    expect(answerOf("\n\nOkay, here it is.\n")).toBe("Okay, here it is.");
+    expect(answerOf("Keeps <think> in the middle")).toBe("Keeps <think> in the middle");
   });
 });

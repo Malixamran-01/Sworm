@@ -12,11 +12,14 @@ import { IdentityProviders } from "./auth/oidc";
 import type { SamlSignIn } from "./auth/saml";
 import { registerRealtime } from "./realtime";
 import { authRoutes } from "./routes/auth";
+import { gatewayRoutes } from "./routes/gateway";
 import { hookRoutes } from "./routes/hooks";
 import { orgRoutes } from "./routes/org";
 import { notificationRoutes } from "./routes/notifications";
 import { moduleRoutes } from "./routes/modules";
 import { workRoutes } from "./routes/work";
+import { localRoutes, runnerRoutes } from "./routes/local";
+import type { LocalModels } from "@conclave/module-local-models";
 import { ModuleUploads } from "./uploads";
 
 export interface AppOptions {
@@ -37,6 +40,8 @@ export interface AppOptions {
   uploads?: ModuleUploads;
   /** Local Bridge hub; pass the one the bridge dock module was made with. */
   bridge?: BridgeHub;
+  /** Local models run by Conclave. Without it the /v1/local routes are not there. */
+  localModels?: LocalModels;
 }
 
 declare module "fastify" {
@@ -106,8 +111,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // Before the catalogue routes, so /v1/modules/uploads is not read as a module id.
   moduleRoutes(app, opts.uploads ?? new ModuleUploads(conclave, "", false));
   workRoutes(app, conclave);
+  if (opts.localModels) localRoutes(app, opts.localModels);
+  runnerRoutes(app);
   notificationRoutes(app, conclave);
   hookRoutes(app, conclave);
+  gatewayRoutes(app, conclave);
   (opts.bridge ?? new BridgeHub()).routes(app, conclave);
   registerRealtime(app, conclave);
 

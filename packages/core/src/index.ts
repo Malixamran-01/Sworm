@@ -24,6 +24,7 @@ export { decide, Policies, type PolicyQuestion, type PolicyRule } from "./polici
 export { ModuleRegistry, egressFetch, allowedHosts, toModuleDto } from "./modules";
 export { Orchestrator, type OrchestratorOptions } from "./orchestrator";
 export { SecretVault } from "./secrets";
+export { fillBrief, nextFire, Triggers } from "./triggers";
 export { builtInTemplates, findTemplate } from "./templates";
 export { Workspaces, toTemplateDto, type RoleAssignment } from "./workspaces";
 export { blankWorkspace, builderAnswersSchema, composeWorkspace, type BuilderAnswers } from "./builder";
@@ -32,3 +33,5 @@ export { costOf, percentile, upperBound } from "./budget";
 export { DEFAULT_PUSH_HOSTS, inQuietHours, localClock, Notifier, smtpMailer, type DeliveryReport, type Mailer, type MailMessage, type NotifierOptions } from "./notifications";
 export { base32Decode, base32Encode, hotp, SecondFactors, totp, totpStep, type WebAuthnConfig } from "./mfa";
 export { bridgeSigningKey, Devices, remoteSigningKey, type DeviceDto } from "./devices";
+export { DEFAULT_REGISTRY, FEATURED, fromRegistry, guessCategory, Logos, McpDirectory, Plugins, type LogoKind, type PluginQuery } from "./plugins";
+export { OAuthFlows, parseState, type OAuthState } from "./oauth";

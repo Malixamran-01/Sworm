@@ -2,7 +2,11 @@ import { createConclave, remoteSigningKey, smtpMailer } from "@conclave/core";
 import { createDb } from "@conclave/db";
 import a2a from "@conclave/module-a2a";
 import anthropic from "@conclave/module-anthropic";
+import { cliAgent } from "@conclave/module-cli-agent";
+import ollama from "@conclave/module-ollama";
+import { LocalModels, localModels } from "@conclave/module-local-models";
 import mcp from "@conclave/module-mcp";
+import httpApi from "@conclave/module-http-api";
 import mockModel from "@conclave/module-mock-model";
 import n8n from "@conclave/module-n8n";
 import { notesModule } from "@conclave/module-notes";
@@ -26,10 +30,13 @@ const db = await createDb(config.databaseUrl);
 const bridge = new BridgeHub();
 // Remote modules can trust this server by its public key, so no secret has to be shared with them.
 const remoteSigner = ed25519Signer(remoteSigningKey(config.masterKey));
+// One engine for every Local models connection; the native library loads on first use.
+const local = new LocalModels({ modelsDir: config.modelsDir, enabled: config.localModels, quotaBytes: config.modelsQuotaBytes, concurrency: config.localConcurrency });
 const conclave = await createConclave({
   db,
-  modules: [anthropic, openaiCompatible, mcp, mockModel, a2a, n8n, notesModule({ baseDir: config.knowledgeDir }), searchEndpoint, webhookWorkflow, remoteDock({ signer: remoteSigner }), sidecarDock({ allowed: config.sidecars }), bridgeDock(bridge)],
+  modules: [anthropic, openaiCompatible, ollama, localModels(local), mcp, httpApi, mockModel, cliAgent({ allowed: config.cliAgents }), a2a, n8n, notesModule({ baseDir: config.knowledgeDir }), searchEndpoint, webhookWorkflow, remoteDock({ signer: remoteSigner }), sidecarDock({ allowed: config.sidecars }), bridgeDock(bridge)],
   orchestrator: { publicUrl: config.publicUrl },
+  plugins: { registry: config.mcpRegistry, publicUrl: config.publicUrl },
   masterKey: config.masterKey,
   signupDomains: config.signupDomains,
   ...(config.otlp ? { otel: config.otlp } : {}),
@@ -64,6 +71,7 @@ const app = await buildApp({
   logger: true,
   bridge,
   uploads,
+  localModels: local,
 });
 await app.listen({ host: config.host, port: config.port });
 
@@ -92,6 +100,7 @@ const shutdown = async () => {
   // Open sockets must not keep the process alive forever.
   setTimeout(() => process.exit(0), 5_000).unref();
   await app.close();
+  await local.close();
   await conclave.stop();
   await db.close();
   process.exit(0);

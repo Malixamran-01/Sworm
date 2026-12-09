@@ -66,7 +66,7 @@
   <div class="facts">
     <div><b>30</b><span>build stages, in order</span></div>
     <div><b>5</b><span>core packages</span></div>
-    <div><b>13</b><span>modules and docks</span></div>
+    <div><b>15</b><span>modules and docks</span></div>
     <div><b>3</b><span>apps: server, web, bridge</span></div>
   </div>
   <p class="small" style="margin-top:22pt">Written against the repository as it stands on 10 November 2026. Stages 1 to 29 describe what exists and how to rebuild it. The rest of Part D is what to build next; rows already built are marked <span class="have">IN REPO</span>.</p>
@@ -950,7 +950,7 @@ advance(runId, signals, heartbeat)          // the engine's handler
   <li>The default is allow, not deny, because assigning a node to a role is already a grant. The exception: a tool marked <code>sensitive</code> defaults to ask until a rule names that tool.</li>
   <li>"Ask" is satisfied by an approval step that leads to this step and was approved. It does not open an approval by itself.</li>
   <li>The check runs before <code>reserve</code>. A refusal fails the step with the new code <code>forbidden</code>; the decision is kept on <code>run_steps.policy</code>.</li>
-  <li>Still to build from the plan: gateway keys for outside agents (step 9), the editor's warning (step 6), and a check at task start.</li>
+  <li>Since built: gateway keys for outside agents (step 9, <code>gatewayContext</code> and <code>gatewayCall</code> in the orchestrator, <code>routes/gateway.ts</code>, migration <code>0010_gateway</code>), and a check at task start for connections set to Never. Still to build: the editor's warning (step 6).</li>
 </ul></div>
 <p>The original plan, kept for the parts not yet built:</p>
 <h4>Build steps</h4>
@@ -970,7 +970,7 @@ advance(runId, signals, heartbeat)          // the engine's handler
 
 <section class="stage">
 <h2><span class="n">STAGE 30</span>The remaining roadmap, in order <span class="new">PARTLY BUILT</span></h2>
-<p>Rows 2 to 8 are now in the repository; what was built is noted in each.</p>
+<p>Rows 2 to 10 are now in the repository; what was built is noted in each.</p>
 <table>
   <tr><th style="width:4%">#</th><th style="width:24%">Build</th><th>What to do</th><th style="width:22%">Why now</th></tr>
   <tr><td>1</td><td>Prove A2A on a real agent</td><td>Connect one public A2A agent of each protocol version; fix what the fake agent missed; then add streaming</td><td>Interoperability gate</td></tr>
@@ -981,8 +981,8 @@ advance(runId, signals, heartbeat)          // the engine's handler
   <tr><td>6</td><td>Remote dock: short-lived credentials</td><td><span class="have">IN REPO</span> in <code>cmp.ts</code> and <code>modules/remote-dock</code>. The server signs each request with its own Ed25519 key: good for five minutes, once, for one module address. The module holds only the server's public key and signs answers with its own, which can be pinned. Shared secrets remain, and a module accepts two secrets or several server keys at once for changes without a gap. Mutual TLS is not built</td><td>A leaked secret should not last</td></tr>
   <tr><td>7</td><td>Three real templates</td><td><span class="have">IN REPO</span> Support Triage (router and branches), Field Research (an outside agent), Content Desk (one sub-task per item). Not yet published as packages</td><td>Shows composition, not features</td></tr>
   <tr><td>8</td><td>Knowledge port</td><td><span class="have">IN REPO</span> <code>KnowledgePortV1</code> (<code>listSources</code>, <code>search</code>) with passages that carry their source and a 0 to 1 score; a <b>Look up</b> step run by the same code as tool steps; the port in CMP, the docks and the conformance kit. Two modules: <code>modules/notes</code> (a folder of Markdown and text, BM25, inside <code>CONCLAVE_KNOWLEDGE_DIR</code> only) and <code>modules/search-endpoint</code> (any retrieval endpoint). Changed from the plan: no embeddings module, because a module has no store of its own to keep vectors in; a vector store is reached through the search endpoint dock instead. Core still chunks, embeds and indexes nothing</td><td>First port beyond the four; only when a module needs it</td></tr>
-  <tr><td>9</td><td>Trigger port</td><td><code>trigger@1</code> for schedules and inbound webhooks that start tasks; a run records its trigger chain</td><td>Automation without a person</td></tr>
-  <tr><td>10</td><td>The Hive as an execution explorer</td><td>Start from the trace: a graph of workspaces, roles and connections where edge weight is real calls and cost over a period, and a click opens the traces behind it</td><td>A graph of real execution, not a picture of entities</td></tr>
+  <tr><td>9</td><td>Trigger port</td><td><span class="have">IN REPO</span> as part of core, not as a port: <code>packages/core/src/triggers.ts</code>, migration <code>0009_triggers</code>, <code>TriggersCard.tsx</code>. Schedules (interval, or a time of day on chosen weekdays in a time zone, following clock changes) and webhooks (address shown once, kept as a hash, 60 an hour at most). The brief is filled from <code>{{payload.field}}</code>, <code>{{date}}</code>, <code>{{time}}</code>; the task runs as the trigger's maker and records the trigger in <code>runs.trigger_chain</code>. A trigger port for other systems' events is still to build</td><td>Automation without a person</td></tr>
+  <tr><td>10</td><td>The Hive as an execution explorer</td><td><span class="have">IN REPO</span> as Insights, Map (<code>insights.map</code>, <code>ExecutionMap.tsx</code>): workspaces and the connections they called, line width by calls, red where calls failed, dashed arcs for work handed between workspaces, and the same numbers as a table. Clicking through to the traces behind a line is still to build</td><td>A graph of real execution, not a picture of entities</td></tr>
   <tr><td>11</td><td>Standard profile</td><td>More than one server container: a shared event bus (Postgres LISTEN/NOTIFY, then NATS), a shared idempotency store and rate limiter (Valkey), sticky-free WebSockets</td><td>Only when one container is not enough</td></tr>
   <tr><td>12</td><td>Second engine</td><td>A Temporal implementation of <code>ExecutionEngine</code>, behind the same interface, run against the same orchestrator tests</td><td>Only when run volume needs it</td></tr>
   <tr><td>13</td><td>Desktop app</td><td>Wrap the bridge CLI: keychain key, tray, local prompts, sandboxed targets. It must not block the web platform</td><td>After the bridge's protections</td></tr>
@@ -1009,8 +1009,8 @@ advance(runId, signals, heartbeat)          // the engine's handler
   <tr><td>Team</td><td>Show each role's last failures and average cost per call beside the node picker, and suggest a cheaper node when one fits</td><td>Choosing a node is a cost decision</td></tr>
   <tr><td>Task panel</td><td>A small inline timeline bar per step, so the trace is not needed for a simple task</td><td>Most tasks are simple</td></tr>
   <tr><td>Inbox</td><td>Bulk approve for items of the same task type; keyboard shortcuts for approve and next</td><td>Approvals pile up</td></tr>
-  <tr><td>Everywhere</td><td>Tiny amounts show as "$0.0000". Show "under $0.0001" instead</td><td>Looks like a bug</td></tr>
-  <tr><td>Everywhere</td><td>Code-split the editor, the trace and Insights; the bundle is over 500 kB</td><td>First load on a phone</td></tr>
+  <tr><td>Everywhere</td><td><span class="have">DONE</span> Tiny amounts show as "$0.0000". Show "under $0.0001" instead</td><td>Looks like a bug</td></tr>
+  <tr><td>Everywhere</td><td><span class="have">PARTLY DONE</span> The editor, the trace, Insights and Settings now load when opened: first-load script from 748 kB to 556 kB (217 to 168 kB compressed). The rest is the libraries; splitting them out is still to do</td><td>First load on a phone</td></tr>
   <tr><td>Everywhere</td><td>A manual WCAG 2.2 AA audit with a screen reader before general release</td><td>Automated checks find about half</td></tr>
 </table>
 
@@ -1073,6 +1073,8 @@ advance(runId, signals, heartbeat)          // the engine's handler
   <tr><td>0006 loops</td><td><code>runs.loops</code>; <code>run_steps.round</code></td></tr>
   <tr><td>0007 outside systems</td><td><code>external_callbacks, bridge_devices, bridge_pairings</code>; <code>connections.ports, remote_manifest</code></td></tr>
   <tr><td>0008 policies</td><td><code>policies</code>; <code>runs.inherited</code>, <code>runs.trace_exported_at</code>; <code>run_steps.policy</code></td></tr>
+  <tr><td>0009 triggers</td><td><code>triggers</code> (schedule, brief templates, webhook token hash, maker, next and last firing, last error)</td></tr>
+  <tr><td>0010 gateway</td><td><code>gateway_keys</code> (token hash, run, step, expiry)</td></tr>
 </table>
 <p class="small">Indexes that matter: runs by workspace and time, by root, by parent step; live steps per run; held reservations per workspace; ledger by workspace and time and by connection and time; unpublished outbox rows; due engine tasks; pending signals.</p>
 
@@ -1089,6 +1091,9 @@ advance(runId, signals, heartbeat)          // the engine's handler
   <tr><td>Inbox</td><td><code>GET inbox</code> · <code>POST inbox/:id/read</code></td></tr>
   <tr><td>Insights</td><td><code>GET insights/usage?days=</code> · <code>GET audit?area=&amp;before=&amp;limit=</code></td></tr>
   <tr><td>Modules from the app</td><td><code>GET modules/uploads</code> · <code>POST modules/inspect</code> · <code>POST modules/install</code> · <code>DELETE modules/uploads/:publisher/:name</code></td></tr>
+  <tr><td>Triggers</td><td><code>GET, POST workspaces/:id/triggers</code> · <code>PATCH, DELETE workspaces/:id/triggers/:triggerId</code> · <code>POST workspaces/:id/triggers/:triggerId/fire</code> · <code>POST hooks/triggers/:token</code> (public; the token is the credential)</td></tr>
+  <tr><td>Gateway</td><td><code>GET gateway/context</code> · <code>POST gateway/call</code> (public; a step's <code>cgw_</code> key is the credential)</td></tr>
+  <tr><td>Map</td><td><code>GET insights/map?days=</code></td></tr>
   <tr><td>Rules</td><td><code>GET, PUT workspaces/:id/policies</code> · <code>GET, PUT org/policies</code></td></tr>
   <tr><td>Bridge and hooks</td><td><code>POST bridge/pairings</code> · <code>GET bridge/pairings/:id</code> · <code>POST bridge/pairings/:id/confirm</code> · <code>POST bridge/claim</code> · <code>GET bridge/connect</code> (WebSocket) · <code>GET devices</code> · <code>DELETE devices/:id</code> · the one-time callback route for outside workflows</td></tr>
   <tr><td>Other</td><td><code>GET health</code> · the realtime WebSocket</td></tr>
@@ -1110,6 +1115,7 @@ advance(runId, signals, heartbeat)          // the engine's handler
   <tr><td><code>CONCLAVE_VAPID_SUBJECT</code>, <code>CONCLAVE_PUSH_HOSTS</code></td><td>Web push contact and allowed push services</td></tr>
   <tr><td><code>CONCLAVE_WEBAUTHN_ORIGINS</code></td><td>Extra origins passkeys may be used from</td></tr>
   <tr><td><code>CONCLAVE_SIDECARS</code></td><td>Commands sidecar connections may start, separated by <code>;</code>, or <code>*</code>. Off by default</td></tr>
+  <tr><td><code>CONCLAVE_CLI_AGENTS</code></td><td>Command-line agents this server may run: <code>claude-code</code>, <code>codex</code>, or <code>*</code>. None by default</td></tr>
   <tr><td><code>CONCLAVE_KNOWLEDGE_DIR</code></td><td>The one folder Notes folder connections may read. Default <code>&lt;data dir&gt;/knowledge</code></td></tr>
   <tr><td><code>CONCLAVE_MODULE_UPLOADS</code></td><td><code>on</code> lets owners install modules from the app. Off by default</td></tr>
   <tr><td><code>CONCLAVE_MODULES_DIR</code>, <code>CONCLAVE_MODULES</code></td><td>Folder and list of modules installed at start</td></tr>

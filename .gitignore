@@ -13,3 +13,6 @@ playwright-report/
 test-results/
 .claude/
 .github/
+
+# Local demo sign-in, written by scripts/demo-seed.mjs
+demo/.demo-account.txt

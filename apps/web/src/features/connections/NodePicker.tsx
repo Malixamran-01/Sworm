@@ -73,7 +73,7 @@ export function NodePicker({
         {models.data?.map((m) => (
           <option key={m.id} value={m.id}>
             {m.displayName ?? m.id}
-            {m.pricing ? ` · $${m.pricing.inputPerMTok}/$${m.pricing.outputPerMTok} per 1M` : ""}
+            {m.pricing ? (m.pricing.inputPerMTok === 0 && m.pricing.outputPerMTok === 0 ? " · no cost" : ` · $${m.pricing.inputPerMTok}/$${m.pricing.outputPerMTok} per 1M`) : ""}
           </option>
         ))}
       </Select>

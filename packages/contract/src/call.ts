@@ -37,6 +37,13 @@ export interface NodeCall<I extends NodeInput = NodeInput> {
   trace: { traceparent: string };
   /** run_id:step_key:attempt — passed to providers that support idempotency. */
   idempotencyKey: string;
+  /**
+   * For agents: how to use this task's own tools and knowledge while working.
+   * The token is good only while this step runs, and every call made with it
+   * is checked against the same rules, charged to the same task and shown
+   * under this step in its trace.
+   */
+  gateway?: { url: string; token: string };
 }
 
 export type CallStatus = "ok" | "error" | "needs_input" | "pending";

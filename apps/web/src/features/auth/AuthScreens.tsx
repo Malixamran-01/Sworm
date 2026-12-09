@@ -11,14 +11,14 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle?: Rea
     <main className="flex min-h-screen items-center justify-center bg-bg px-4 py-10">
       <div className="flex w-full max-w-[420px] flex-col gap-6">
         <div className="flex items-center justify-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-[15px] font-bold text-on-accent" aria-hidden>
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-[15px] font-medium text-on-accent" aria-hidden>
             C
           </span>
-          <span className="text-lg font-bold">Conclave</span>
+          <span className="text-lg font-medium">Conclave</span>
         </div>
         <section className="flex flex-col gap-5 rounded-2xl border border-line bg-surface p-7">
           <header className="flex flex-col gap-1.5">
-            <h1 className="m-0 text-[22px] font-bold tracking-[-0.01em]">{title}</h1>
+            <h1 className="m-0 text-[22px] font-medium tracking-[-0.01em]">{title}</h1>
             {subtitle ? <p className="m-0 text-sm text-muted">{subtitle}</p> : null}
           </header>
           {children}

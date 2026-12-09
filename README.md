@@ -91,6 +91,7 @@ npm run dev:web
 | `CONCLAVE_PUSH_HOSTS` | the Google, Mozilla, Microsoft and Apple push services | Comma-separated hosts web pushes may go to. Other hosts are refused |
 | `CONCLAVE_WEBAUTHN_ORIGINS` | none | Extra origins passkeys may be used from, such as a dev server at `http://localhost:5173` |
 | `CONCLAVE_MODULES_DIR` | `<data dir>/modules` | Folder of modules installed at start: each `.js`, `.mjs` or `.ts` file, and each sub-folder with a `package.json` or an `index` file. They run inside the server, so this is the server admin's call |
+| `CONCLAVE_CLI_AGENTS` | none | Command-line agents this server may run, comma-separated: `claude-code`, `codex`, or `*` (which also allows any command). On a server they need an API key on the connection; a subscription sign-in is never used |
 | `CONCLAVE_KNOWLEDGE_DIR` | `<data dir>/knowledge` | The one folder Notes folder connections may read. Put or mount notes here, such as an Obsidian vault or a docs folder; a connection names a sub-folder of it |
 | `CONCLAVE_MODULE_UPLOADS` | off | `on` lets owners install a module from a file in the app (Connections, "Your own modules"). Each one runs as its own process, not inside the server. Off by default, because it runs their code on this server |
 | `CONCLAVE_MODULES` | none | More modules to install: package names or paths, separated by commas |
@@ -162,6 +163,8 @@ CI (`.github/workflows/ci.yml`) runs all of these, runs the tests on Postgres, b
 | `modules/mock-model` | Deterministic free model for tests and demos | |
 | `modules/a2a` | Protocol dock for any Agent2Agent (A2A) agent over JSON-RPC, protocol 1.0 and 0.3 | MOD-004 |
 | `modules/n8n` | n8n: lists published workflows over its API, starts them through their Webhook node, follows and stops the execution | MOD-004 |
+| `modules/cli-agent` | A command-line coding agent (Claude Code, the Codex CLI or another) as an Agent-port node, one process per task, the task on standard input | MOD-004 |
+| `modules/ollama` | Local models through Ollama: the OpenAI-compatible dock with the address filled in, no key and no cost | MOD-004 |
 | `modules/notes` | A folder of Markdown and text notes on the server as a knowledge source, searched in place by shared words (BM25); no model, no key | MOD-004 |
 | `modules/search-endpoint` | Protocol dock for knowledge that lives elsewhere: any search or retrieval endpoint that answers a query with matching text | MOD-004 |
 | `modules/webhook-workflow` | Protocol dock for any workflow started by a webhook, answering at once or by callback | MOD-004 |
@@ -190,6 +193,20 @@ Every outside system is a module. To add one, write a `defineModule({ manifest, 
   - Modules run in the remote, sidecar or Local Bridge dock through the Conclave Module Protocol. Any engine with a webhook works through the webhook dock.
   - Pair computers in **Settings → Devices**.
 - **A2A agents:** any agent that publishes an Agent Card and answers JSON-RPC, in protocol 1.0 or 0.3. Its skills come from the card, its questions come to the inbox, and a run survives a restart of either side.
+- **Command-line agents:** Claude Code, the Codex CLI or another tool as an agent node. Each task starts the tool once, with the task on standard input; its progress, answer and reported usage come back.
+  - **On a server** it needs an API key, kept as the connection's secret and given only to that process, and the admin must allow the tool with `CONCLAVE_CLI_AGENTS`. It never signs in for anyone and never uses a saved subscription sign-in: Anthropic's terms do not allow a product to route requests through its users' plan credentials, and OpenAI recommends API keys for automation.
+  - **On a person's own computer**, through the Local Bridge (`conclave-bridge target add claude --stdio "npx tsx modules/cli-agent/src/serve.ts"`), it runs the tool as that person installed and signed in to it. Conclave never sees the sign-in. Whether a plan allows a given use is between the person and the vendor.
+  - These are agents that plan and use their own tools, not model endpoints; use them in Agent steps.
+- **Ollama:** local models with one field (the address). No key, no cost per call: a good fit for routing, sorting and first drafts, with a paid model only where it matters.
+- **Triggers:** in a workspace's Settings, a task can start on a schedule (every so often, or at a time of day on chosen weekdays, in a time zone) or when another system calls a webhook address.
+  - The brief is filled from templates: `{{payload.field}}` from the webhook's JSON, `{{date}}` and `{{time}}` from when it fired.
+  - A trigger's task runs as the person who made it, with their permissions, budgets and rules, and shows where it came from. If that person can no longer run tasks there, it starts nothing and says why.
+  - A webhook's address is shown once and kept as a hash. One that starts 60 tasks in an hour is stopped, in case something calls it in a loop.
+- **Gateway for outside agents:** an agent step gets a key to its own task, good only while the step runs (`call.gateway`; `CONCLAVE_GATEWAY_URL` and `CONCLAVE_GATEWAY_TOKEN` for command-line agents; `conclaveGateway` in A2A message metadata).
+  - `GET /v1/gateway/context` gives the brief, finished outputs, the money left and the tool and knowledge roles it may call. `POST /v1/gateway/call` calls one.
+  - Every call is checked against the same rules (including limits handed down from workspaces above), charged to the same task, held to the loop guards, and shown under the agent's step in the trace.
+- **Map:** Insights has a Map of what really ran: which workspaces called which connections, how often and at what cost, and which handed work to which. Built from the steps that ran, with the same numbers as a table.
+- **Rules at task start:** a task whose workflow uses a connection the workspace or organisation never allows is refused before it starts, with the reason.
 - **Knowledge:** a Knowledge port, and a **Look up** step that finds the passages answering a question and passes them on, numbered, each with where it came from, so a later step can cite them.
   - **Notes folder:** Markdown and text files in a folder on the server, such as an Obsidian vault or your docs. They are searched where they are, by the words they share with the question. Nothing is copied, embedded or sent anywhere, so it needs no model and no key. Each sub-folder is a source.
   - **Search endpoint:** knowledge that already lives somewhere else. Any endpoint that takes a query and answers with matching text works; the common ways of naming the text, title, address and score are read.
@@ -235,11 +252,9 @@ Every outside system is a module. To add one, write a `defineModule({ manifest, 
   - OS sandboxing of targets;
   - local prompts;
   - rate limits.
-- gateway keys for outside agents
-- fuzzy and trigger-chain loop guards
+- fuzzy loop guards (near-identical inputs) and chains of triggers
 - Hermes and OpenClaw modules
-- the trigger port (schedules and inbound webhooks that start tasks)
-- knowledge and the Hive
-- media and automations
+- triggers as modules (other systems' events), beyond schedules and webhooks
+- media and channels
 - the marketplace
 - the Standard and Scale profiles

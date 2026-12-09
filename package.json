@@ -12,6 +12,9 @@
   "engines": {
     "node": ">=22"
   },
+  "config": {
+    "nodeLlamaCppPostinstall": "skip"
+  },
   "scripts": {
     "dev": "npm run dev --workspace @conclave/server & npm run dev --workspace @conclave/web",
     "dev:server": "npm run dev --workspace @conclave/server",

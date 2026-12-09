@@ -32,12 +32,24 @@ export interface ServerConfig {
   otlp: { endpoint: string; headers: Record<string, string> } | null;
   /** Owners may install modules from the app (CONCLAVE_MODULE_UPLOADS=on). Off by default: it runs their code on this server. */
   moduleUploads: boolean;
+  /** Command-line agents this server may run (CONCLAVE_CLI_AGENTS: claude-code, codex, or * for any command). None by default. */
+  cliAgents: string[];
   /** The one folder notes connections may read (CONCLAVE_KNOWLEDGE_DIR); `<data dir>/knowledge` by default. */
   knowledgeDir: string;
   /** Folder of modules to install at start (CONCLAVE_MODULES_DIR); `<data dir>/modules` by default. */
   modulesDir: string;
   /** More modules to install: package names or paths (CONCLAVE_MODULES, comma-separated). */
   moduleSpecs: string[];
+  /** The MCP registry the plugin directory searches (CONCLAVE_MCP_REGISTRY); "off" for servers that may not reach the internet. */
+  mcpRegistry: string | null;
+  /** Local models run by Conclave (CONCLAVE_LOCAL_MODELS=off turns them off). */
+  localModels: boolean;
+  /** Where downloaded models go (CONCLAVE_MODELS_DIR); `<data dir>/models` by default. */
+  modelsDir: string;
+  /** Most disk Conclave's own models may take (CONCLAVE_MODELS_QUOTA_GB, 200 by default). */
+  modelsQuotaBytes: number;
+  /** Local model calls answered at once (CONCLAVE_LOCAL_CONCURRENCY). */
+  localConcurrency: number | undefined;
 }
 
 const isLocal = (host: string) => ["127.0.0.1", "localhost", "::1"].includes(host);
@@ -84,12 +96,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
         }
       : null,
     moduleUploads: ["1", "true", "on", "yes"].includes((env.CONCLAVE_MODULE_UPLOADS ?? "").trim().toLowerCase()),
+    cliAgents: (env.CONCLAVE_CLI_AGENTS ?? "")
+      .split(",")
+      .map((a) => a.trim())
+      .filter(Boolean),
     knowledgeDir: resolve(env.CONCLAVE_KNOWLEDGE_DIR ?? resolve(dataDir, "knowledge")),
     modulesDir: resolve(env.CONCLAVE_MODULES_DIR ?? resolve(dataDir, "modules")),
     moduleSpecs: (env.CONCLAVE_MODULES ?? "")
       .split(",")
       .map((m) => m.trim())
       .filter(Boolean),
+    localModels: !["0", "false", "off", "no"].includes((env.CONCLAVE_LOCAL_MODELS ?? "").trim().toLowerCase()),
+    modelsDir: resolve(env.CONCLAVE_MODELS_DIR ?? resolve(dataDir, "models")),
+    modelsQuotaBytes: Math.max(1, Number(env.CONCLAVE_MODELS_QUOTA_GB) || 200) * 2 ** 30,
+    localConcurrency: Number(env.CONCLAVE_LOCAL_CONCURRENCY) > 0 ? Math.min(16, Math.floor(Number(env.CONCLAVE_LOCAL_CONCURRENCY))) : undefined,
+    mcpRegistry: env.CONCLAVE_MCP_REGISTRY === "off" ? null : (env.CONCLAVE_MCP_REGISTRY ?? "https://registry.modelcontextprotocol.io"),
     sidecars: (env.CONCLAVE_SIDECARS ?? "")
       .split(";")
       .map((c) => c.trim())

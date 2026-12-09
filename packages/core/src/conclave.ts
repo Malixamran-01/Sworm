@@ -16,6 +16,9 @@ import { Orchestrator, type OrchestratorOptions } from "./orchestrator";
 import { OtelExporter, type OtelOptions } from "./otel";
 import { Policies } from "./policies";
 import { SecretVault } from "./secrets";
+import { Triggers } from "./triggers";
+import { OAuthFlows } from "./oauth";
+import { DEFAULT_REGISTRY, McpDirectory, Plugins } from "./plugins";
 import { Workspaces } from "./workspaces";
 
 export interface ConclaveOptions {
@@ -34,6 +37,8 @@ export interface ConclaveOptions {
   otel?: OtelOptions;
   /** Relying party for passkeys (ACC-002). Defaults to localhost. */
   webauthn?: WebAuthnConfig;
+  /** The plugin catalogue: the MCP registry to search (null turns the directory off), and the base URL OAuth sign-ins return to. */
+  plugins?: { registry?: string | null; publicUrl?: string };
 }
 
 export interface Conclave {
@@ -45,6 +50,8 @@ export interface Conclave {
   connections: Connections;
   workspaces: Workspaces;
   orchestrator: Orchestrator;
+  /** Schedules and webhooks that start tasks. */
+  triggers: Triggers;
   /** What tasks may use: allow, ask first, never. */
   policies: Policies;
   /** Traces, spend and the audit trail. */
@@ -55,6 +62,8 @@ export interface Conclave {
   mfa: SecondFactors;
   /** Local Bridge devices (SRS 8.8). */
   devices: Devices;
+  plugins: Plugins;
+  oauth: OAuthFlows;
   /** Make sure an owner org and user exist; returns them. Single-user until accounts land (ACC-001). */
   bootstrapOwner(input?: { email?: string; name?: string; orgName?: string }): Promise<Actor>;
   /** Start the engine worker, the outbox relay and periodic health checks. */
@@ -73,6 +82,7 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
   const workspaces = new Workspaces(opts.db);
   const orchestrator = new Orchestrator(opts.db, engine, connections, bus, opts.orchestrator);
   const insights = new Insights(opts.db);
+  const triggers = new Triggers(opts.db, orchestrator);
   const policies = new Policies(opts.db);
   const otel = opts.otel ? new OtelExporter(opts.db, insights, opts.otel) : undefined;
   const mfa = new SecondFactors(opts.db, vault, opts.webauthn ?? { rpId: "localhost", rpName: "Conclave", origins: ["http://localhost:8787"] });
@@ -80,9 +90,13 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
   const access = new Access();
   const devices = new Devices(opts.db, bridgeSigningKey(opts.masterKey));
   const notifier = new Notifier(opts.db, bus, vault, { ...(opts.fetch ? { fetch: opts.fetch } : {}), ...opts.notifications });
+  const plugins = new Plugins(opts.db, new McpDirectory(opts.plugins?.registry === undefined ? DEFAULT_REGISTRY : opts.plugins.registry, opts.fetch));
+  const oauth = new OAuthFlows(opts.plugins?.publicUrl ?? opts.notifications?.publicUrl ?? "http://localhost:8787", opts.fetch);
+  connections.oauth = oauth;
 
   let worker: EngineWorker | undefined;
   let healthTimer: NodeJS.Timeout | undefined;
+  let triggerTimer: NodeJS.Timeout | undefined;
   let owner: Actor | undefined;
 
   return {
@@ -94,6 +108,7 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
     connections,
     workspaces,
     orchestrator,
+    triggers,
     policies,
     insights,
     accounts,
@@ -101,6 +116,8 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
     notifier,
     mfa,
     devices,
+    plugins,
+    oauth,
 
     async bootstrapOwner(input = {}) {
       const [existing] = await opts.db.query<{ org_id: string; user_id: string }>(
@@ -125,6 +142,9 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
       relay.start();
       notifier.start();
       otel?.start();
+      // Schedules are checked twice a minute; each one moves its own clock before it starts anything.
+      triggerTimer = setInterval(() => void triggers.fireDue().catch(() => {}), 30_000);
+      triggerTimer.unref?.();
       worker = engine.startWorker(orchestrator.advance, workerOpts);
       const every = workerOpts.healthCheckMs ?? 10 * 60_000;
       if (every > 0) {
@@ -137,6 +157,7 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
 
     async stop() {
       clearInterval(healthTimer);
+      clearInterval(triggerTimer);
       await worker?.stop();
       otel?.stop();
       await notifier.stop();

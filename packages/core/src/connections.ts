@@ -3,7 +3,10 @@ import { iso, json, num, type Db, type Queryable } from "@conclave/db";
 import type { DockedModuleInfo, ModuleInstance } from "@conclave/module-sdk";
 import { invalid, notFound, type Actor } from "./errors";
 import { egressFetch, ModuleRuntime, type ModuleRegistry } from "./modules";
+import type { OAuthFlows } from "./oauth";
 import type { SecretVault } from "./secrets";
+import { FEATURED } from "./plugins/featured";
+import { connectionLogo } from "./plugins/logos";
 
 interface ConnectionRow {
   id: string;
@@ -24,6 +27,7 @@ interface ConnectionRow {
   /** Docks only: the ports and manifest of the module behind the dock, from the last test. */
   ports: string[] | null;
   remote_manifest: DockedModuleInfo | null;
+  plugin_id: string | null;
   month_spend?: string | number;
   used_by?: { workspaceId: string; workspaceName: string }[] | null;
 }
@@ -41,6 +45,17 @@ export interface ConnectionInput {
   /** Config values; fields typed "secret" are split off and encrypted. */
   values: Record<string, unknown>;
   spendLimitUsd?: number | null;
+  /** The catalogue entry it was made from. */
+  pluginId?: string | null;
+}
+
+/** OAuth connections: MCP servers signed in with OAuth, and REST APIs with oauth2 signing. */
+const usesOAuth = (config: Record<string, unknown>) => config.auth === "oauth" || config.authType === "oauth2";
+
+/** A connection's logo: its catalogue entry's, else one for the address it calls. */
+function logoOfConnection(row: ConnectionRow): string | undefined {
+  const featured = row.plugin_id ? FEATURED.find((p) => p.id === row.plugin_id) : undefined;
+  return connectionLogo(row.module_id, (row.config ?? {}) as Record<string, unknown>, featured?.logo);
 }
 
 function toDto(row: ConnectionRow, registry?: ModuleRegistry): ConnectionDto {
@@ -62,6 +77,9 @@ function toDto(row: ConnectionRow, registry?: ModuleRegistry): ConnectionDto {
     spendLimitUsd: row.spend_limit_usd === null ? null : num(row.spend_limit_usd),
     lastCheckedAt: iso(row.last_checked_at),
     createdAt: iso(row.created_at)!,
+    pluginId: row.plugin_id ?? null,
+    ...(logoOfConnection(row) ? { logo: logoOfConnection(row)! } : {}),
+    ...(usesOAuth(row.config) ? { oauth: { signedIn: row.secret_keys.includes("oauth"), expiresAt: null } } : {}),
   };
 }
 
@@ -71,6 +89,10 @@ export class Connections {
   private readonly registry: ModuleRegistry;
   private readonly vault: SecretVault;
   private readonly baseFetch: typeof fetch;
+  /** Bumped when secrets change in place, so instances are rebuilt with them. */
+  private readonly secretStamp = new Map<string, number>();
+  /** Set by Conclave: renews OAuth tokens before they run out. */
+  oauth: OAuthFlows | null = null;
 
   constructor(db: Db, registry: ModuleRegistry, vault: SecretVault, baseFetch: typeof fetch = fetch) {
     this.db = db;
@@ -142,8 +164,8 @@ export class Connections {
     await this.db.tx(async (q) => {
       const secretId = Object.keys(secrets).length > 0 ? await this.vault.store(q, actor.orgId, secrets) : null;
       await q.query(
-        `insert into connections (id, org_id, name, module_id, module_version, dock, config, secret_id, secret_keys, spend_limit_usd)
-         values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10)`,
+        `insert into connections (id, org_id, name, module_id, module_version, dock, config, secret_id, secret_keys, spend_limit_usd, plugin_id)
+         values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11)`,
         [
           id,
           actor.orgId,
@@ -155,6 +177,7 @@ export class Connections {
           secretId,
           json(Object.keys(secrets)),
           input.spendLimitUsd ?? null,
+          input.pluginId?.slice(0, 200) ?? null,
         ],
       );
       await audit(q, actor, "connection.created", id, { module: manifest.id });
@@ -192,6 +215,30 @@ export class Connections {
     return this.get(actor, id);
   }
 
+  /**
+   * Store secrets the module does not declare, such as OAuth tokens, and merge
+   * config. Only core calls this: people's values go through update().
+   */
+  async writeSecrets(actor: Actor, id: string, secrets: Record<string, string>, config: Record<string, string | number>): Promise<void> {
+    await this.db.tx(async (q) => {
+      const row = await this.row(q, actor, id);
+      const current = row.secret_id ? await this.vault.reveal(q, row.secret_id) : {};
+      const next = { ...current, ...secrets };
+      let secretId = row.secret_id;
+      if (secretId) await this.vault.replace(q, secretId, next);
+      else secretId = await this.vault.store(q, actor.orgId, next);
+      await q.query(`update connections set config = $2::jsonb, secret_id = $3, secret_keys = $4::jsonb where id = $1`, [id, json({ ...row.config, ...config }), secretId, json(Object.keys(next))]);
+    });
+    this.secretStamp.set(id, (this.secretStamp.get(id) ?? 0) + 1);
+    this.runtime.evict(id);
+  }
+
+  /** What signing in with OAuth needs: the module, config and secrets. Core only. */
+  async oauthTarget(actor: Actor, id: string): Promise<{ moduleId: string; config: Record<string, unknown>; secrets: Record<string, string> }> {
+    const row = await this.row(this.db, actor, id);
+    return { moduleId: row.module_id, config: row.config, secrets: row.secret_id ? await this.vault.reveal(this.db, row.secret_id) : {} };
+  }
+
   /** Kill switch (CON-009): new calls stop at once; steps fail over or pause. */
   async setDisabled(actor: Actor, id: string, disabled: boolean): Promise<ConnectionDto> {
     await this.db.tx(async (q) => {
@@ -215,8 +262,15 @@ export class Connections {
 
   /** A live instance for one call. Secrets are decrypted here and stay inside the instance (MOD-009). */
   async instance(actor: Actor, id: string): Promise<{ instance: ModuleInstance; row: ConnectionDto }> {
-    const row = await this.row(this.db, actor, id);
-    const stamp = `${row.module_version}:${JSON.stringify(row.config)}:${row.secret_id ?? ""}:${row.secret_keys.join(",")}`;
+    let row = await this.row(this.db, actor, id);
+    if (this.oauth && usesOAuth(row.config) && row.secret_id && row.secret_keys.includes("oauth")) {
+      const fresh = await this.oauth.refreshIfDue(await this.vault.reveal(this.db, row.secret_id)).catch(() => null);
+      if (fresh) {
+        await this.writeSecrets(actor, id, fresh, {});
+        row = await this.row(this.db, actor, id);
+      }
+    }
+    const stamp = `${row.module_version}:${JSON.stringify(row.config)}:${row.secret_id ?? ""}:${row.secret_keys.join(",")}:${this.secretStamp.get(id) ?? 0}`;
     const mod = this.registry.get(row.module_id);
     const secrets = row.secret_id ? await this.vault.reveal(this.db, row.secret_id) : {};
     const instance = this.runtime.get(id, stamp, () =>

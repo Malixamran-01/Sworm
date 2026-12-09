@@ -538,4 +538,61 @@ alter table run_steps add column policy jsonb;
 alter table runs add column trace_exported_at timestamptz;
 `,
   },
+  {
+    id: "0009_triggers",
+    sql: `
+-- Schedules and webhooks that start tasks (SRS 4.11). A webhook's address holds a token; only its hash is kept.
+create table triggers (
+  id uuid primary key,
+  org_id uuid not null references orgs(id),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  task_type_id uuid not null references task_types(id),
+  kind text not null,
+  name text not null,
+  schedule jsonb,
+  brief jsonb not null default '{}',
+  token_hash text unique,
+  enabled boolean not null default true,
+  created_by uuid not null references users(id),
+  last_fired_at timestamptz,
+  next_fire_at timestamptz,
+  last_run_id uuid,
+  last_error text,
+  created_at timestamptz not null default now()
+);
+create index triggers_due on triggers (next_fire_at) where enabled and kind = 'schedule';
+-- Databases migrated while 0008 was still being written may lack this column.
+alter table runs add column if not exists trace_exported_at timestamptz;
+`,
+  },
+  {
+    id: "0010_gateway",
+    sql: `
+-- Gateway keys: an outside agent's way back in, for the length of one step. Only a hash of the key is kept.
+create table gateway_keys (
+  token_hash text primary key,
+  org_id uuid not null references orgs(id),
+  run_id uuid not null references runs(id) on delete cascade,
+  step_id uuid not null,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create index gateway_keys_run on gateway_keys (run_id);
+`,
+  },
+  {
+    id: "0011_plugins",
+    sql: `
+-- The plugin catalogue: an organisation's own entries, and which entry each connection came from.
+create table custom_plugins (
+  id uuid primary key,
+  org_id uuid not null references orgs(id),
+  plugin jsonb not null,
+  created_by uuid,
+  created_at timestamptz not null default now()
+);
+create index custom_plugins_org on custom_plugins (org_id);
+alter table connections add column if not exists plugin_id text;
+`,
+  },
 ];

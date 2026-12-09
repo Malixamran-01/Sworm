@@ -1,13 +1,17 @@
 import type { WorkspaceDetailDto } from "@conclave/contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, cleanBrief } from "../../../lib/api";
 import { useWorkspaceCan } from "../../../lib/auth";
 import { money } from "../../../lib/format";
-import { Button, ChipGroup, cx, ErrorNote } from "../../../ui";
+import { Button, ChoiceMenu, cx, ErrorNote } from "../../../ui";
+import { PlusIcon } from "../../../ui/icons";
 
-/** The brief box from the Tasks mockup: task-type chips, one big field, the rest compact, the estimate beside Run. */
+/**
+ * The composer. Folded, it is one line that says what it does; opened, it is the brief, the estimate and Run.
+ * It opens on click, on N, and when a link lands on #new-task.
+ */
 export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
   const navigate = useNavigate();
   const canRun = useWorkspaceCan(ws, "task:run");
@@ -16,6 +20,27 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
   const taskType = ws.taskTypes.find((t) => t.id === typeId) ?? ws.taskTypes[0];
   const [brief, setBrief] = useState<Record<string, string>>({});
   const [showNotes, setShowNotes] = useState(false);
+  const [open, setOpen] = useState(() => location.hash === "#new-task");
+  const mainRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (open) mainRef.current?.focus();
+  }, [open]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key.toLowerCase() !== "n" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      e.preventDefault();
+      setOpen(true);
+    };
+    const onHash = () => location.hash === "#new-task" && setOpen(true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("hashchange", onHash);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("hashchange", onHash);
+    };
+  }, []);
   const [debounced, setDebounced] = useState(brief);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(brief), 400);
@@ -33,6 +58,7 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
       qc.setQueryData(["task", run.id], run);
       void qc.invalidateQueries({ queryKey: ["tasks", ws.id] });
       setBrief({});
+      setOpen(false);
       void navigate({ to: `/workspaces/${ws.id}/tasks/${run.id}` });
     },
   });
@@ -48,9 +74,47 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
   const set = (key: string, value: string) => setBrief((b) => ({ ...b, [key]: value }));
   const ready = canRun && main && (brief[main.key] ?? "").trim() && unfilled.length === 0;
 
+  const dirty = Object.values(brief).some((v) => v.trim());
+  if (!open) {
+    return (
+      <section id="new-task" aria-label="New task">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="press flex h-12 w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 text-left text-sm text-muted transition-[background-color,border-color,transform] hover:border-line-strong hover:bg-surface-2 hover:text-ink-2"
+        >
+          <span className="text-accent-ink">
+            <PlusIcon />
+          </span>
+          <span className="flex-1">{canRun ? `Start a task in ${ws.name}` : "Your role here can read tasks but not run them"}</span>
+          <kbd className="rounded border border-line px-1.5 text-[11px] text-muted">N</kbd>
+        </button>
+      </section>
+    );
+  }
+
   return (
-    <section id="new-task" aria-label="New task" className="flex flex-col gap-3 rounded-2xl border border-line bg-surface px-[18px] py-4">
-      <ChipGroup label="Task type" value={taskType.id} onChange={setTypeId} options={ws.taskTypes.map((t) => ({ value: t.id, label: t.name }))} />
+    <section
+      id="new-task"
+      aria-label="New task"
+      className="float-in flex flex-col gap-3 rounded-xl border border-line-strong bg-surface p-4"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !dirty) setOpen(false);
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-[13px] text-muted">Workflow</span>
+        <ChoiceMenu
+          label="Workflow"
+          value={taskType.id}
+          onChange={setTypeId}
+          options={ws.taskTypes.map((t) => ({ value: t.id, label: t.name, description: `${t.steps.length} steps` }))}
+        />
+        <span className="flex-1" />
+        <button type="button" onClick={() => setOpen(false)} className="h-8 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-raised hover:text-ink">
+          {dirty ? "Fold, keep draft" : "Close"}
+        </button>
+      </div>
       {main ? (
         <>
           <label htmlFor="brief-main" className="sr-only">
@@ -58,14 +122,15 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
           </label>
           <textarea
             id="brief-main"
-            rows={2}
+            ref={mainRef}
+            rows={3}
             value={brief[main.key] ?? ""}
             onChange={(e) => set(main.key, e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready) start.mutate();
             }}
             placeholder={main.placeholder ?? main.label}
-            className="resize-none border-0 bg-transparent p-0.5 text-base leading-normal text-ink outline-none placeholder:text-muted"
+            className="resize-none rounded-lg border border-line bg-raised px-3 py-2.5 text-[15px] leading-6 text-ink transition-colors outline-none placeholder:text-muted hover:border-line-strong focus:border-accent-ink"
           />
         </>
       ) : null}
@@ -78,7 +143,7 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
               value={brief[f.key] ?? ""}
               onChange={(e) => set(f.key, e.target.value)}
               placeholder={f.placeholder ?? f.label}
-              className="resize-y rounded-[10px] border border-line bg-sunken px-3 py-2 text-[13px] text-ink placeholder:text-muted"
+              className="resize-y rounded-lg border border-line bg-raised px-3 py-2 text-[13px] text-ink transition-colors outline-none placeholder:text-muted hover:border-line-strong focus:border-accent-ink"
             />
           ))
         : null}
@@ -90,7 +155,7 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
             value={brief[f.key] ?? ""}
             onChange={(e) => set(f.key, e.target.value)}
             placeholder={`${f.label}${f.placeholder ? `: ${f.placeholder}` : ""}`}
-            className="h-[34px] w-[220px] rounded-lg border border-line bg-sunken px-2.5 text-[13px] text-ink-2 placeholder:text-muted"
+            className="h-8 w-[220px] rounded-lg border border-line bg-raised px-3 text-[13px] text-ink transition-colors outline-none placeholder:text-muted hover:border-line-strong focus:border-accent-ink"
           />
         ))}
         {longFields.length > 0 ? (
@@ -98,24 +163,24 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
             type="button"
             onClick={() => setShowNotes((s) => !s)}
             aria-expanded={showNotes}
-            className={cx("h-[34px] rounded-lg border border-line px-3 text-[13px] text-ink-2", showNotes ? "bg-line-soft" : "bg-sunken")}
+            className={cx("h-8 rounded-lg border border-line px-3 text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink", showNotes ? "bg-raised-2" : "bg-raised")}
           >
-            {showNotes ? "Hide " : "+ "}
+            {showNotes ? "Hide " : "Add "}
             {longFields.map((f) => f.label.toLowerCase()).join(", ")}
           </button>
         ) : null}
         <span className="flex-1" />
-        <span className="text-[13px] text-muted" aria-live="polite">
+        <span className="font-mono text-xs text-muted" aria-live="polite">
           {estimate.data ? `≈ ${money(estimate.data.medianUsd)}–${money(estimate.data.p90Usd)}` : "Estimating…"}
           {estimate.data?.confidence === "none" ? " (rough)" : ""}
           {estimate.data?.medianSeconds ? ` · ${Math.max(1, Math.round(estimate.data.medianSeconds / 60))} min` : ""}
           {asksYou ? " · asks you before delivering" : ""}
         </span>
-        <Button variant="primary" className="!h-[38px] !rounded-[10px] !px-[18px] text-sm" disabled={!ready || start.isPending} onClick={() => start.mutate()}>
-          {start.isPending ? "Starting…" : "Run"}
+        <Button variant="primary" disabled={!ready || start.isPending} onClick={() => start.mutate()}>
+          {start.isPending ? "Starting…" : "Start task"}
         </Button>
       </div>
-      {!canRun ? <p className="m-0 text-[13px] text-muted">Your role here can read tasks but not run them.</p> : null}
+      {!canRun ? <p className="m-0 text-[13px] text-muted">Your role here can read tasks but not run them</p> : null}
       {unfilled.length > 0 ? (
         <p className="m-0 text-[13px] text-warn-ink">
           {unfilled.map((r) => r.name).join(", ")} {unfilled.length === 1 ? "has" : "have"} no model yet. <Link to={`/workspaces/${ws.id}/team`}>Choose one in Team</Link>.

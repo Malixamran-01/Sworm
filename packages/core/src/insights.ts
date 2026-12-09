@@ -3,6 +3,7 @@ import {
   traceparent,
   type AuditEntryDto,
   type AuditPageDto,
+  type ExecutionMapDto,
   type CostSource,
   type NodeHealthDto,
   type RunStatus,
@@ -140,7 +141,7 @@ export class Insights {
       const cost = num(s.cost_usd);
       spans.push({
         id: s.id,
-        parentId: s.run_id,
+        parentId: (s.input as { via?: string } | null)?.via ?? s.run_id,
         type: "step",
         kind: s.kind as StepKind,
         system,
@@ -332,6 +333,63 @@ export class Insights {
           avgLatencyMs: h.latency === null ? null : Math.round(num(h.latency)),
         }),
       ),
+    };
+  }
+
+  /**
+   * What really ran, as a graph (the Hive, SRS 7): which workspaces called
+   * which connections, how often and at what cost, and which workspaces
+   * handed work to which. Built from step rows and the ledger, so it shows
+   * execution, not configuration.
+   */
+  async map(actor: Actor, days = 30): Promise<ExecutionMapDto> {
+    if (!USAGE_DAYS.includes(days)) throw invalid([`Choose ${USAGE_DAYS.join(", ")} days.`]);
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const params = [actor.orgId, since, actor.userId];
+    const calls = await this.db.query<{ workspace_id: string; connection_id: string; kind: string; calls: string; failures: string; cost: string }>(
+      `select r.workspace_id, s.connection_id, max(s.kind) as kind, count(*) as calls,
+              sum(case when s.status = 'failed' then 1 else 0 end) as failures, coalesce(sum(s.cost_usd), 0) as cost
+         from run_steps s join runs r on r.id = s.run_id join workspaces w on w.id = r.workspace_id
+        where r.org_id = $1 and s.created_at >= $2 and (not w.private or w.created_by = $3) and s.connection_id is not null
+          and s.kind in ('role', 'classify', 'tool', 'lookup', 'agent', 'automation') and s.status in ('succeeded', 'failed', 'superseded', 'cancelled', 'waiting', 'running')
+        group by r.workspace_id, s.connection_id`,
+      params,
+    );
+    const handoffs = await this.db.query<{ from_ws: string; to_ws: string; tasks: string }>(
+      `select p.workspace_id as from_ws, c.workspace_id as to_ws, count(*) as tasks
+         from runs c join runs p on p.id = c.parent_run_id join workspaces wp on wp.id = p.workspace_id join workspaces wc on wc.id = c.workspace_id
+        where c.org_id = $1 and c.created_at >= $2 and (not wp.private or wp.created_by = $3) and (not wc.private or wc.created_by = $3)
+        group by p.workspace_id, c.workspace_id`,
+      params,
+    );
+    const workspaces = await this.db.query<{ id: string; name: string; tasks: string; cost: string }>(
+      `select w.id, w.name,
+              (select count(*) from runs r where r.workspace_id = w.id and r.parent_run_id is null and r.created_at >= $2) as tasks,
+              coalesce((select sum(u.cost_usd) from usage_ledger u where u.workspace_id = w.id and u.at >= $2), 0) as cost
+         from workspaces w where w.org_id = $1 and w.archived_at is null and (not w.private or w.created_by = $3) order by w.name`,
+      params,
+    );
+    const ids = [...new Set(calls.map((c) => c.connection_id))];
+    const names = ids.length
+      ? await this.db.query<{ id: string; name: string; module_id: string }>(`select id, name, module_id from connections where org_id = $1 and id::text in (${ids.map((_, i) => `$${i + 2}`).join(", ")})`, [actor.orgId, ...ids])
+      : [];
+    const nameOf = new Map(names.map((n) => [n.id, n]));
+    const connections = new Map<string, ExecutionMapDto["connections"][number]>();
+    for (const c of calls) {
+      const known = nameOf.get(c.connection_id);
+      const entry = connections.get(c.connection_id) ?? { id: c.connection_id, name: known?.name ?? "Removed connection", moduleId: known?.module_id ?? "", system: systemOf(c.kind), calls: 0, costUsd: 0 };
+      entry.calls += num(c.calls);
+      entry.costUsd += num(c.cost);
+      connections.set(c.connection_id, entry);
+    }
+    const active = new Set([...calls.map((c) => c.workspace_id), ...handoffs.flatMap((h) => [h.from_ws, h.to_ws])]);
+    return {
+      days,
+      // Workspaces that did nothing in the period would only be noise.
+      workspaces: workspaces.filter((w) => active.has(w.id) || num(w.tasks) > 0).map((w) => ({ id: w.id, name: w.name, tasks: num(w.tasks), costUsd: num(w.cost) })),
+      connections: [...connections.values()].sort((a, b) => b.calls - a.calls),
+      calls: calls.map((c) => ({ workspaceId: c.workspace_id, connectionId: c.connection_id, calls: num(c.calls), failures: num(c.failures), costUsd: num(c.cost) })),
+      handoffs: handoffs.map((h) => ({ fromWorkspaceId: h.from_ws, toWorkspaceId: h.to_ws, tasks: num(h.tasks) })),
     };
   }
 

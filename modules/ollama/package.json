@@ -1,0 +1,15 @@
+{
+  "name": "@conclave/module-ollama",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local models through Ollama: the OpenAI-compatible dock with the address filled in and no cost.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@conclave/contract": "*",
+    "@conclave/module-sdk": "*",
+    "@conclave/module-openai-compatible": "*"
+  }
+}

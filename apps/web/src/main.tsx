@@ -1,26 +1,41 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Navigate, RouterProvider } from "@tanstack/react-router";
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { ConnectionsPage } from "./features/connections/ConnectionsPage";
 import { HomePage } from "./features/home/HomePage";
 import { InboxPage } from "./features/inbox/InboxPage";
-import { InsightsPage } from "./features/insights/InsightsPage";
-import { TracePage } from "./features/workspaces/tasks/TracePage";
 import { ActivityTab } from "./features/workspaces/activity/ActivityTab";
 import { LibraryTab } from "./features/workspaces/library/LibraryTab";
 import { NewWorkspacePage } from "./features/workspaces/NewWorkspacePage";
 import { SettingsTab } from "./features/workspaces/settings/SettingsTab";
 import { TasksTab } from "./features/workspaces/tasks/TasksTab";
 import { TeamTab } from "./features/workspaces/team/TeamTab";
-import { WorkflowEditor } from "./features/workspaces/workflows/editor/WorkflowEditor";
 import { WorkflowsTab } from "./features/workspaces/workflows/WorkflowsTab";
 import { WorkspaceLayout } from "./features/workspaces/WorkspaceLayout";
 import { realtime } from "./lib/realtime";
 import "./lib/theme";
 import { AuthGate } from "./shell/AuthGate";
-import { SettingsPage } from "./features/settings/SettingsPage";
 import "./styles.css";
+
+/**
+ * The larger screens load when first opened, so the first page a person sees
+ * does not wait for the workflow editor, the trace, Insights or Settings.
+ */
+function later(load: () => Promise<Record<string, unknown>>, name: string) {
+  const Screen = lazy(async () => ({ default: (await load())[name] as ComponentType }));
+  return function Later() {
+    return (
+      <Suspense fallback={<p className="px-8 py-6 text-muted">Loading…</p>}>
+        <Screen />
+      </Suspense>
+    );
+  };
+}
+const WorkflowEditor = later(() => import("./features/workspaces/workflows/editor/WorkflowEditor"), "WorkflowEditor");
+const TracePage = later(() => import("./features/workspaces/tasks/TracePage"), "TracePage");
+const InsightsPage = later(() => import("./features/insights/InsightsPage"), "InsightsPage");
+const SettingsPage = later(() => import("./features/settings/SettingsPage"), "SettingsPage");
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: true, retry: 1 } },

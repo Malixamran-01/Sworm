@@ -19,7 +19,10 @@ export default defineModule({
     docks: ["protocol"],
     config: [
       { key: "url", label: "Server URL", type: "url", required: true, placeholder: "https://example.com/mcp" },
-      { key: "token", label: "Bearer token", type: "secret", required: false, help: "Sent as Authorization: Bearer. Leave empty for open servers." },
+      { key: "auth", label: "Sign-in", type: "string", required: false, default: "token", help: "token: a key you paste. oauth: you sign in with the service. none: an open server." },
+      { key: "token", label: "Access token", type: "secret", required: false, help: "Sent as Authorization: Bearer, or in the header named below. Leave empty for open servers." },
+      { key: "headerName", label: "Header for the token", type: "string", required: false, default: "Authorization", help: "For servers that read the key from another header, such as X-API-Key." },
+      { key: "headers", label: "More headers", type: "secret", required: false, help: 'JSON, such as {"X-Account": "123"}. For servers that need more than one value.' },
       { key: "transport", label: "Transport", type: "string", required: false, default: "auto", help: "auto, streamable-http or sse." },
       { key: "pricePerCallUsd", label: "Price per call (USD)", type: "number", required: false, default: 0, help: "For paid tools. Used for budgets (COST-004)." },
     ],
@@ -39,7 +42,7 @@ export default defineModule({
       async health(signal) {
         try {
           const tools = await mcp.listTools(signal);
-          return { status: "working", detail: `${tools.length} tool(s) available.` };
+          return { status: "working", detail: `${tools.length} tool${tools.length === 1 ? "" : "s"} available` };
         } catch (err) {
           return statusForError(err);
         }
@@ -71,7 +74,7 @@ class McpConnection {
   }
 
   private get requestInit(): RequestInit {
-    return this.ctx.secrets.token ? { headers: { authorization: `Bearer ${this.ctx.secrets.token}` } } : {};
+    return { headers: mcpHeaders(this.ctx.config, this.ctx.secrets) };
   }
 
   /** One client per instance, reconnected after a failure; MCP sessions are reused, not reopened per call (SRS 11.2). */
@@ -164,6 +167,25 @@ class McpConnection {
     this.connecting = undefined;
     if (pending) await (await pending.catch(() => null))?.close().catch(() => {});
   }
+}
+
+/** The headers each request carries: the token in its header, and any extra ones. */
+export function mcpHeaders(config: Record<string, unknown>, secrets: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (secrets.headers) {
+    try {
+      const extra = JSON.parse(secrets.headers) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(extra)) if (typeof v === "string" && v) headers[k] = v;
+    } catch {
+      throw new NodeCallError("invalid_request", "More headers is not valid JSON.", false);
+    }
+  }
+  const token = secrets.token?.trim();
+  if (token && config.auth !== "none") {
+    const name = typeof config.headerName === "string" && config.headerName.trim() ? config.headerName.trim() : "Authorization";
+    headers[name] = name.toLowerCase() === "authorization" && !/^\S+\s/.test(token) ? `Bearer ${token}` : token;
+  }
+  return headers;
 }
 
 /** The text parts of an MCP result, joined. */

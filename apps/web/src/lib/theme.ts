@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-/** Light is the reference theme from the mockups; dark and system are opt-in. */
+/** Dark (jet black and navy) is the reference theme; light and system are opt-in. */
 export type ThemeChoice = "light" | "dark" | "system";
 const KEY = "conclave.theme";
 const listeners = new Set<() => void>();
@@ -9,9 +9,9 @@ const media = window.matchMedia("(prefers-color-scheme: dark)");
 function read(): ThemeChoice {
   try {
     const v = localStorage.getItem(KEY);
-    return v === "dark" || v === "system" ? v : "light";
+    return v === "light" || v === "system" ? v : "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }
 

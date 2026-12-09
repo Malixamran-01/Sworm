@@ -1,29 +1,24 @@
 import { topics, type RunDetailDto, type StepDto } from "@conclave/contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { api } from "../../../lib/api";
 import { clock, money, stepLabel } from "../../../lib/format";
 import { useDelta, useTopics } from "../../../lib/realtime";
 import { useWorkspaceCan } from "../../../lib/auth";
 import { useWorkspace } from "../WorkspaceLayout";
-import { Button, cx, ErrorNote, StatusPill } from "../../../ui";
-import { CheckIcon, ChevronIcon, CloseIcon } from "../../../ui/icons";
+import { Button, cx, ErrorNote, Meter, PlainErrorText, railOf, StatusPill, StepRail } from "../../../ui";
+import { ChevronIcon } from "../../../ui/icons";
 import { ApprovalPanel } from "../../inbox/ApprovalActions";
+import { Prose } from "../../../ui/Prose";
 import { QuestionPanel } from "../../inbox/QuestionPanel";
 
-function StepMarker({ step, n }: { step: StepDto; n: number }) {
-  const base = "flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-xs font-bold";
-  if (step.status === "succeeded") return <span className={cx(base, "bg-good-soft text-good")} aria-label="Done"><CheckIcon /></span>;
-  if (step.status === "failed") return <span className={cx(base, "bg-bad-soft text-bad")} aria-label="Failed"><CloseIcon /></span>;
-  if (step.status === "running") return <span className={cx(base, "pulse bg-accent-tint text-accent-ink")} aria-label="Running">{n}</span>;
-  if (step.status === "skipped") return <span className={cx(base, "border border-dashed border-line-dashed text-muted")} aria-label="Skipped">–</span>;
-  if (step.status === "not_taken") return <span className={cx(base, "border border-dashed border-line-dashed text-muted")} aria-label="Not taken, another way was">⤳</span>;
-  if (step.status === "waiting") return <span className={cx(base, "bg-warn-line text-[#4a3000]")} aria-label="Waiting for you">{n}</span>;
-  return <span className={cx(base, "bg-line-soft text-muted")}>{n}</span>;
+function StepMarker({ step }: { step: StepDto }) {
+  const label = step.status === "waiting" ? (step.kind === "approval" ? "Waiting on you" : "Waiting") : undefined;
+  return <StatusPill status={step.status} iconOnly label={label} />;
 }
 
-function StepRow({ run, step, n }: { run: RunDetailDto; step: StepDto; n: number }) {
+function StepRow({ run, step }: { run: RunDetailDto; step: StepDto }) {
   const live = useDelta(run.id, step.key);
   const [open, setOpen] = useState(step.status === "running");
   const text = step.status === "running" ? live : step.output;
@@ -35,17 +30,17 @@ function StepRow({ run, step, n }: { run: RunDetailDto; step: StepDto; n: number
   const highlight = step.status === "waiting" || step.status === "running";
 
   return (
-    <li className={cx(highlight && "-mx-2.5 rounded-lg bg-warn-row px-2.5", step.status === "running" && "!bg-selected")}>
+    <li className={cx("-mx-2 rounded-lg px-2 transition-colors", highlight && "bg-raised")}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         disabled={!text && !step.error && !working}
-        className="flex w-full items-center gap-2.5 py-2 text-left disabled:cursor-default"
+        className="flex min-h-9 w-full items-center gap-3 py-2 text-left disabled:cursor-default"
       >
-        <StepMarker step={step} n={n} />
+        <StepMarker step={step} />
         <span className="min-w-0 flex-1 text-[13px]">
-          <strong>{step.kind === "approval" ? "Review" : stepLabel(step.key)}</strong>
+          <span className="text-ink">{step.kind === "approval" ? "Review" : stepLabel(step.key)}</span>
           <span className="text-muted">
             {step.kind === "approval" ? " · you" : role ? ` · ${role}${node ? ` (${node})` : ""}` : ""}
             {working ? (step.question ? " · asking you" : " · working outside") : ""}
@@ -53,35 +48,35 @@ function StepRow({ run, step, n }: { run: RunDetailDto; step: StepDto; n: number
             {step.attempt > 1 && step.round <= 1 ? ` · attempt ${step.attempt}` : ""}
           </span>
         </span>
-        <span className="text-xs text-muted">{step.status === "not_taken" ? "not taken" : step.status === "skipped" ? "skipped" : step.kind !== "approval" && step.status === "succeeded" ? money(step.costUsd) : step.kind === "approval" ? "" : "—"}</span>
+        <span className="font-mono text-xs text-muted">{step.status === "not_taken" ? "not taken" : step.status === "skipped" ? "skipped" : step.kind !== "approval" && step.status === "succeeded" ? money(step.costUsd) : step.kind === "approval" ? "" : "—"}</span>
         {text || step.error || working ? <ChevronIcon open={open} /> : <span className="w-3.5" />}
       </button>
       {step.children?.length ? (
         // Sub-tasks a workspace step started (WF-008); each opens in its own workspace.
-        <ul className="m-0 mb-2 ml-8 flex list-none flex-col gap-1 p-0" aria-label={`Sub-tasks of ${stepLabel(step.key)}`}>
+        <ul className="m-0 mb-2 ml-7 flex list-none flex-col gap-1 p-0" aria-label={`Sub-tasks of ${stepLabel(step.key)}`}>
           {step.children.map((c) => (
             <li key={c.id} className="flex items-center gap-2 text-[13px]">
               <Link to={`/workspaces/${c.workspaceId}/tasks/${c.id}`} className="min-w-0 flex-1 truncate">
                 {c.title}
               </Link>
               <span className="text-xs text-muted">{c.workspaceName}</span>
-              <StatusPill status={c.status} />
+              <StatusPill status={c.status} iconOnly />
             </li>
           ))}
         </ul>
       ) : null}
       {outside && step.progress?.length && (open || working) ? (
-        <ol className="m-0 mb-2 ml-8 flex list-none flex-col gap-0.5 border-l-2 border-line-soft p-0 pl-3 text-[13px] text-ink-2" aria-label={`Progress of ${stepLabel(step.key)}`}>
+        <ol className="m-0 mb-2 ml-7 flex list-none flex-col gap-0.5 border-l-2 border-line-soft p-0 pl-3 text-[13px] text-ink-2" aria-label={`Progress of ${stepLabel(step.key)}`}>
           {(open ? step.progress : step.progress.slice(-3)).map((line, i) => (
             <li key={i}>{line}</li>
           ))}
         </ol>
       ) : null}
-      {open && outside && step.externalId ? <p className="m-0 mb-2 ml-8 text-xs text-muted">Outside id: <code>{step.externalId}</code></p> : null}
-      {open && step.error ? <p className="m-0 mb-2 ml-8 text-[13px] text-bad">{step.error}</p> : null}
+      {open && outside && step.externalId ? <p className="m-0 mb-2 ml-7 text-xs text-muted">Outside id: <code>{step.externalId}</code></p> : null}
+      {open && step.error ? <div className="mb-2 ml-7"><PlainErrorText raw={step.error} compact /></div> : null}
       {open && text ? (
-        <div className="output-text mb-2 ml-8 max-h-80 overflow-y-auto rounded-[10px] border border-line-soft bg-surface p-3">
-          {text}
+        <div className="mb-2 ml-7 rounded-lg border border-line-soft bg-surface p-3">
+          <Prose text={text} />
           {(step.kind === "role" || (outside && step.inputTokens + step.outputTokens > 0)) && step.status === "succeeded" ? (
             <p className="m-0 mt-2 border-t border-line-soft pt-2 text-xs text-muted">
               {step.inputTokens.toLocaleString()} in · {step.outputTokens.toLocaleString()} out · {money(step.costUsd)} {step.costSource}
@@ -103,7 +98,16 @@ export function TaskPanel({ taskId }: { taskId: string }) {
   const task = useQuery({ queryKey: ["task", taskId], queryFn: () => api.task(taskId) });
   const inbox = useQuery({ queryKey: ["inbox"], queryFn: api.inbox });
   useTopics([topics.run(taskId)]);
+  const navigate = useNavigate();
   const cancel = useMutation({ mutationFn: () => api.cancelTask(taskId), onSuccess: (run) => qc.setQueryData(["task", run.id], run) });
+  const again = useMutation({
+    mutationFn: (r: RunDetailDto) => api.startTask(r.workspaceId, r.taskTypeId, r.brief),
+    onSuccess: (r) => {
+      qc.setQueryData(["task", r.id], r);
+      void qc.invalidateQueries({ queryKey: ["tasks", r.workspaceId] });
+      void navigate({ to: `/workspaces/${r.workspaceId}/tasks/${r.id}` });
+    },
+  });
 
   if (task.isLoading) return <p className="text-muted">Loading…</p>;
   if (task.error || !task.data) return <ErrorNote error={task.error ?? new Error("Task not found.")} />;
@@ -123,35 +127,46 @@ export function TaskPanel({ taskId }: { taskId: string }) {
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="text-xs text-muted">
             {run.taskTypeName} · started {clock(run.createdAt)}
+            {run.startedBy ? ` by the ${run.startedBy.kind === "webhook" ? "webhook" : "schedule"} “${run.startedBy.name}”` : ""}
             {run.parent ? (
               <>
                 {" "}
                 by a step of{" "}
-                <Link to={`/workspaces/${run.parent.workspaceId}/tasks/${run.parent.id}`} className="font-semibold">
+                <Link to={`/workspaces/${run.parent.workspaceId}/tasks/${run.parent.id}`} className="text-accent-ink">
                   {run.parent.title}
                 </Link>
               </>
             ) : null}
           </span>
-          <h2 className="m-0 text-[19px] font-bold">{run.title}</h2>
+          <h2 className="m-0 text-lg leading-7 font-medium">{run.title}</h2>
         </div>
         <StatusPill status={run.status} />
       </div>
+      <StepRail segs={railOf({ status: run.status, stepsDone: [...latest.values()].filter((x) => x.status === "succeeded" || x.status === "skipped" || x.status === "not_taken").length, stepsTotal: Math.max(1, latest.size) })} max={24} />
 
       {run.error && run.status === "failed" ? <ErrorNote error={new Error(run.error)} /> : null}
+      {(run.status === "failed" || run.status === "cancelled") && canRun ? (
+        <div className="flex items-center gap-3">
+          <span className="flex-1 text-[13px] text-ink-2">Steps that finished keep their results in the trace. A new run starts from the first step</span>
+          <Button variant="primary" size="sm" disabled={again.isPending} onClick={() => again.mutate(run)}>
+            {again.isPending ? "Starting…" : "Run again"}
+          </Button>
+        </div>
+      ) : null}
+      <ErrorNote error={again.error} />
 
       {waitingStep && approvalId ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-warn-line bg-warn-row p-3.5">
-          <span className="text-[13px] font-semibold text-warn-ink">Ready for your review</span>
-          {waitingStep.output ? <div className="output-text max-h-60 overflow-y-auto rounded-[10px] bg-surface p-3">{waitingStep.output}</div> : null}
+        <div className="flex flex-col gap-3 rounded-xl border border-line bg-raised p-4">
+          <span className="flex items-center gap-2 text-[13px] text-warn-ink">Ready for your review</span>
+          {waitingStep.output ? <Prose text={waitingStep.output} className="rounded-lg border border-line-soft bg-surface p-3" /> : null}
           <ApprovalPanel approvalId={approvalId} runId={run.id} canDecide={canDecide} />
         </div>
       ) : null}
 
       {asking.map((s) => (
-        <div key={s.id} className="flex flex-col gap-3 rounded-xl border border-warn-line bg-warn-row p-3.5">
-          <span className="text-[13px] font-semibold text-warn-ink">{s.nodeLabel?.split(" · ")[0] ?? stepLabel(s.key)} asks</span>
-          <div className="output-text max-h-60 overflow-y-auto rounded-[10px] bg-surface p-3">{s.question!.prompt}</div>
+        <div key={s.id} className="flex flex-col gap-3 rounded-xl border border-line bg-raised p-4">
+          <span className="flex items-center gap-2 text-[13px] text-warn-ink">{s.nodeLabel?.split(" · ")[0] ?? stepLabel(s.key)} asks</span>
+          <div className="output-text rounded-lg border border-line-soft bg-surface p-3">{s.question!.prompt}</div>
           <QuestionPanel approvalId={s.question!.approvalId} runId={run.id} canAnswer={canDecide} />
         </div>
       ))}
@@ -159,47 +174,62 @@ export function TaskPanel({ taskId }: { taskId: string }) {
       {run.status === "succeeded" && run.output ? (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
-            <h3 className="m-0 text-sm font-semibold">Result</h3>
-            <button type="button" className="text-xs font-semibold text-accent-ink hover:underline" onClick={() => void navigator.clipboard.writeText(run.output ?? "")}>
+            <h3 className="m-0 text-sm font-medium">Result</h3>
+            <button type="button" className="text-[13px] text-accent-ink transition-colors hover:text-ink" onClick={() => void navigator.clipboard.writeText(run.output ?? "")}>
               Copy
             </button>
           </div>
-          <div className="output-text max-h-72 overflow-y-auto rounded-[10px] border border-line p-3">{run.output}</div>
+          <Prose text={run.output} className="rounded-lg border border-line bg-surface p-3" />
         </div>
       ) : null}
 
       <div className="mt-1 flex items-center justify-between">
-        <h3 className="m-0 text-sm font-semibold">Steps</h3>
+        <h3 className="m-0 text-sm font-medium">Steps</h3>
         {/* The whole tree, sub-tasks and outside systems included, on one timeline. */}
-        <Link to={`/workspaces/${run.workspaceId}/tasks/${run.id}/trace`} className="text-xs font-semibold text-accent-ink no-underline hover:underline">
+        <Link to={`/workspaces/${run.workspaceId}/tasks/${run.id}/trace`} className="text-[13px] text-accent-ink no-underline transition-colors hover:text-ink">
           Open trace
         </Link>
       </div>
       <ol className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {[...latest.values()].map((s, i) => (
-          <StepRow key={s.id} run={run} step={s} n={i + 1} />
+        {[...latest.values()].map((s) => (
+          <StepRow key={s.id} run={run} step={s} />
         ))}
         {run.steps.length === 0 ? <li className="py-2 text-[13px] text-muted">Starting…</li> : null}
       </ol>
       {revised > 0 ? <p className="m-0 text-xs text-muted">{revised} earlier version{revised === 1 ? "" : "s"} replaced, by a loop round or your feedback.</p> : null}
 
-      <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
-        {Object.entries(run.brief).map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-muted capitalize">{k}</dt>
-            <dd className="m-0 text-ink-2">{v}</dd>
-          </div>
-        ))}
-      </dl>
+      {Object.keys(run.brief).length ? (
+        <details className="group rounded-lg border border-line-soft">
+          <summary className="flex h-9 cursor-pointer list-none items-center gap-2 px-3 text-[13px] text-ink-2 transition-colors hover:text-ink">
+            <span className="flex transition-transform group-open:rotate-90"><ChevronIcon /></span>
+            <span className="flex-1">Brief</span>
+            <span className="font-mono text-xs text-muted">{Object.keys(run.brief).length}</span>
+          </summary>
+          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 pb-3 text-[13px]">
+            {Object.entries(run.brief).map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="text-muted capitalize">{k}</dt>
+                <dd className="m-0 whitespace-pre-wrap text-ink-2">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      ) : null}
 
-      <div className="mt-auto flex items-center justify-between border-t border-line-soft pt-3 text-[13px] text-muted">
-        <span>
-          {money(run.costUsd)} of {money(run.budgetUsd)} task limit
-        </span>
+      <div className="mt-auto flex flex-col gap-2 border-t border-line-soft pt-4 text-[13px] text-ink-2">
+        <div className="flex items-baseline justify-between">
+          <span>Cost of this task</span>
+          <span className="font-mono text-xs">
+            <span className="text-ink">{money(run.costUsd)}</span> of {money(run.budgetUsd)} limit
+          </span>
+        </div>
+        <Meter used={run.costUsd} of={run.budgetUsd} />
         {active && canRun ? (
-          <Button variant="ghost" size="sm" className="!text-bad" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
-            Cancel task
-          </Button>
+          <div className="flex justify-end pt-1">
+            <Button variant="danger" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+              Cancel task
+            </Button>
+          </div>
         ) : null}
       </div>
     </div>

@@ -14,6 +14,8 @@ import {
   truncateWorkflow,
   validateBrief,
   type PolicyDecisionDto,
+  type GatewayCallDto,
+  type GatewayContextDto,
   type AgentEvent,
   type AgentRunHandle,
   type AgentStep,
@@ -324,12 +326,16 @@ export class Orchestrator {
   // ----------------------------------------------------------------- commands
 
   /** Start a task (SRS 3.1): validate, check budget, write the run and its event in one transaction. */
-  async start(actor: Actor, input: { workspaceId: string; taskTypeId: string; brief: Record<string, string> }): Promise<RunDetailDto> {
+  async start(
+    actor: Actor,
+    input: { workspaceId: string; taskTypeId: string; brief: Record<string, string>; /** The schedule or webhook that started it, when a person did not. */ trigger?: { id: string; kind: string; name: string } },
+  ): Promise<RunDetailDto> {
     const tt = await this.taskType(this.db, actor, input.workspaceId, input.taskTypeId);
     const errors = validateBrief(tt.input_fields, input.brief ?? {});
     if (errors.length > 0) throw invalid(errors, "The brief is not complete");
 
     const roles = await this.roles(this.db, input.workspaceId);
+    let rules: Awaited<ReturnType<Policies["sourcesFor"]>> | undefined;
     for (const step of tt.workflow.steps) {
       if (step.disabled) continue;
       if (step.kind === "workspace") {
@@ -343,6 +349,14 @@ export class Orchestrator {
       if (!role) throw invalid([`The workflow calls role "${step.role}", which this workspace does not have.`]);
       if ((!role.connection_id || !role.model) && !step.optional) {
         throw invalid([`${role.name} has no node yet. Choose a connection and ${PICK[port]} for it in Team.`]);
+      }
+      // A node this workspace or the organisation never uses is said now, not found out half-way through the task.
+      // "Ask first" is judged when the step runs, because an approval earlier in the task can satisfy it.
+      if (role.connection_id) {
+        rules ??= await this.policies.sourcesFor(this.db, actor.orgId, input.workspaceId);
+        const tool = step.kind === "tool" ? role.model : null;
+        const never = decide([rules.org, rules.workspace], { connectionId: role.connection_id, connectionName: `the node of ${role.name}`, tool, sensitive: false, approvedBefore: true });
+        if (never.effect === "deny") throw invalid([never.reason], "This task cannot start");
       }
     }
 
@@ -361,13 +375,24 @@ export class Orchestrator {
       const firstField = tt.input_fields.find((f) => input.brief[f.key]);
       const title = (firstField ? input.brief[firstField.key]! : tt.name).replace(/\s+/g, " ").trim().slice(0, 120);
       await q.query(
-        `insert into runs (id, org_id, workspace_id, task_type_id, root_run_id, title, brief, workflow, status, budget_usd, created_by)
-         values ($1, $2, $3, $4, $1, $5, $6::jsonb, $7::jsonb, 'queued', $8, $9)`,
-        [runId, actor.orgId, input.workspaceId, tt.id, title, json(input.brief), json(tt.workflow), num(ws!.budget_task_usd), actor.userId],
+        `insert into runs (id, org_id, workspace_id, task_type_id, root_run_id, title, brief, workflow, status, budget_usd, created_by, trigger_chain)
+         values ($1, $2, $3, $4, $1, $5, $6::jsonb, $7::jsonb, 'queued', $8, $9, $10::jsonb)`,
+        [
+          runId,
+          actor.orgId,
+          input.workspaceId,
+          tt.id,
+          title,
+          json(input.brief),
+          json(tt.workflow),
+          num(ws!.budget_task_usd),
+          actor.userId,
+          json(input.trigger ? [{ trigger: input.trigger.id, kind: input.trigger.kind, name: input.trigger.name }] : []),
+        ],
       );
       await this.engine.wake(q, runId);
       await this.emitRun(q, runId);
-      await audit(q, actor, "task.started", runId, { taskType: tt.key });
+      await audit(q, actor, "task.started", runId, { taskType: tt.key, ...(input.trigger ? { trigger: input.trigger.name } : {}) });
     });
     return this.get(actor, runId);
   }
@@ -1200,6 +1225,212 @@ export class Orchestrator {
     }
   }
 
+// ------------------------------------------------------------------ gateway
+
+  /** The live agent step a gateway key belongs to, or a 401 that says why not. */
+  private async gatewayStep(token: string): Promise<{ state: LoadedRun; row: StepRow; step: Step }> {
+    const denied = (detail: string) => new ConclaveError(401, "Gateway key not accepted", detail);
+    if (!token.startsWith("cgw_")) throw denied("Send the key this step was given, as Authorization: Bearer cgw_….");
+    const [key] = await this.db.query<{ run_id: string; step_id: string; expired: boolean }>(
+      `select run_id, step_id, expires_at <= now() as expired from gateway_keys where token_hash = $1`,
+      [hashToken(token)],
+    );
+    if (!key) throw denied("This key is not known.");
+    if (key.expired) throw denied("This key has expired with its step's time limit.");
+    const state = await this.load(key.run_id);
+    const row = state?.rows.find((r) => r.id === key.step_id);
+    if (!state || !row || TERMINAL.has(state.run.status) || (row.status !== "running" && row.status !== "waiting")) {
+      throw denied("The step this key was given to has finished, so the key no longer works.");
+    }
+    const step = state.def.steps.find((s) => s.key === row.step_key);
+    if (!step) throw denied("The step this key was given to is no longer in the task.");
+    return { state, row, step };
+  }
+
+  /** What the agent may see of its task: the brief, finished outputs, money left, and the roles it may call. */
+  async gatewayContext(token: string): Promise<GatewayContextDto> {
+    const { state, row } = await this.gatewayStep(token);
+    const { run } = state;
+    const [money] = await this.db.query<{ cost: string; held: string }>(
+      `select r.cost_usd as cost, coalesce((select sum(reserved_usd) from budget_reservations b where b.run_id = r.id and b.status = 'held'), 0) as held from runs r where r.id = $1`,
+      [run.id],
+    );
+    const roles = await this.db.query<{ key: string; name: string; port: string; model: string | null; connection_id: string | null; description: string }>(
+      `select key, name, port, model, connection_id, description from roles where workspace_id = $1 and port in ('tool@1', 'knowledge@1') order by name`,
+      [run.workspace_id],
+    );
+    const outputs: Record<string, string> = {};
+    for (const [key, r] of this.current(state.rows)) if (r.status === "succeeded" && !key.includes("~") && r.output) outputs[key] = r.output;
+    const limit = num(run.budget_usd);
+    return {
+      task: { id: run.id, title: run.title, brief: run.brief },
+      step: row.step_key,
+      outputs,
+      budget: { limitUsd: limit, spentUsd: num(money?.cost), leftUsd: Math.max(0, limit - num(money?.cost) - num(money?.held)) },
+      roles: roles
+        .filter((r) => r.connection_id && r.model)
+        .map((r) => ({ key: r.key, name: r.name, port: r.port as "tool@1" | "knowledge@1", node: r.model!, description: r.description })),
+    };
+  }
+
+  /**
+   * An agent uses one of its task's tool or knowledge roles. The call is a
+   * child of the agent's step: the same rules decide it (with what the
+   * workspaces above handed down), the same task pays for it, the loop guards
+   * apply, and it is recorded as its own step under the agent's in the trace.
+   */
+  async gatewayCall(token: string, input: { role: string; query?: string; limit?: number; args?: Record<string, unknown> }): Promise<GatewayCallDto> {
+    const { state, row: agentRow, step: agentStep } = await this.gatewayStep(token);
+    const { run } = state;
+    const [role] = await this.db.query<RoleRow & { port: string }>(`select key, name, instructions, connection_id, model, effort, port from roles where workspace_id = $1 and key = $2`, [
+      run.workspace_id,
+      input.role,
+    ]);
+    if (!role) throw invalid([`This workspace has no role "${input.role}".`]);
+    if (role.port !== "tool@1" && role.port !== "knowledge@1") throw invalid([`${role.name} is not a tool or a knowledge source, so an agent cannot call it.`]);
+    const lookup = role.port === "knowledge@1";
+    if (!role.connection_id || !role.model) throw invalid([`${role.name} has no node yet.`]);
+    const node = role.model;
+    const args: Record<string, unknown> = lookup
+      ? { query: String(input.query ?? "").trim(), limit: Math.max(1, Math.min(20, Math.floor(Number(input.limit) || 5))), ...(node === "*" ? {} : { sources: [node] }) }
+      : (input.args ?? {});
+    if (lookup && !args.query) throw invalid(["Say what to look for (query)."]);
+
+    const [{ n } = { n: "0" }] = await this.db.query<{ n: string }>(`select count(*) as n from run_steps where run_id = $1 and step_key like $2`, [run.id, `${agentRow.step_key}~%`]);
+    const stepKey = `${agentRow.step_key}~${num(n) + 1}`;
+    const stepId = newId();
+    const kind = lookup ? "lookup" : "tool";
+    const [asker] = await this.db.query<{ name: string }>(`select name from roles where workspace_id = $1 and key = $2`, [run.workspace_id, "role" in agentStep ? agentStep.role : ""]);
+    const [conn] = await this.db.query<{ name: string; module_id: string; disabled_at: Date | null; config: Record<string, unknown> }>(
+      `select name, module_id, disabled_at, config from connections where id = $1`,
+      [role.connection_id],
+    );
+    const nodeLabel = `${role.name} · ${conn?.name ?? "connection"} · ${node === "*" ? "all sources" : node} (asked by ${asker?.name ?? agentRow.step_key})`;
+    const stepInput = { via: agentRow.id, ...(lookup ? { lookup: node } : { tool: node }), args };
+
+    /** Keep the call on the task's record, whatever happened. */
+    const record = (q: Queryable, fields: { status: string; output?: string; error?: string; code?: string; cost?: number; costSource?: string; latency?: number; policy?: PolicyDecisionDto }) =>
+      q.query(
+        `insert into run_steps (id, run_id, step_key, kind, attempt, status, role_key, connection_id, node_label, input, output, error, error_code, cost_usd, cost_source, latency_ms, policy, idempotency_key, started_at, finished_at)
+         values ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, now(), now())`,
+        [
+          stepId,
+          run.id,
+          stepKey,
+          kind,
+          fields.status,
+          role.key,
+          role.connection_id,
+          nodeLabel,
+          json(stepInput),
+          fields.output ?? null,
+          fields.error ?? null,
+          fields.code ?? null,
+          fields.cost ?? 0,
+          fields.costSource ?? null,
+          fields.latency ?? null,
+          json(fields.policy ?? null),
+          `${run.id}:${stepKey}:1`,
+        ],
+      );
+    const refuse = async (status: number, title: string, message: string, code: string, policy?: PolicyDecisionDto) => {
+      await this.db.tx(async (q) => {
+        await record(q, { status: "failed", error: message, code, ...(policy ? { policy } : {}) });
+        await this.emitRun(q, run.id);
+      });
+      return new ConclaveError(status, title, message);
+    };
+
+    if (!conn || conn.disabled_at) throw await refuse(409, "Not available", `${conn?.name ?? "The connection"} is turned off.`, "unavailable");
+    const [counts] = await this.db.query<{ total: string }>(`select coalesce(sum(call_count), 0) as total from runs where root_run_id = $1`, [run.root_run_id]);
+    if (num(counts?.total) >= this.opts.maxCallsPerRun) {
+      throw await refuse(429, "Call cap reached", `Stopped: this task reached its cap of ${this.opts.maxCallsPerRun} node calls.`, "loop_detected");
+    }
+    const repeated = await this.repeated(run, role.connection_id, lookup ? { lookup: node, args } : { tool: node, args });
+    if (repeated) throw await refuse(429, "Asked in circles", repeated, "loop_detected");
+
+    const { instance } = await this.connections.instance(actorOf(run), role.connection_id);
+    let sensitive = false;
+    if (!lookup) sensitive = (await this.connections.runtime.tools(role.connection_id, instance).catch(() => [])).find((t) => t.name === node)?.sensitive === true;
+    const { org, workspace } = await this.policies.sourcesFor(this.db, run.org_id, run.workspace_id);
+    const inherited = new Map<string, PolicyRule[]>();
+    for (const rule of run.inherited?.rules ?? []) inherited.set(rule.source, [...(inherited.get(rule.source) ?? []), rule]);
+    const policy = decide([org, ...inherited.values(), workspace], {
+      connectionId: role.connection_id,
+      connectionName: conn.name,
+      tool: lookup ? null : node,
+      sensitive,
+      approvedBefore: this.approvedBefore(state, agentRow.step_key),
+    });
+    if (!policy.allowed) throw await refuse(403, "Not allowed", policy.reason, "forbidden", policy);
+
+    const price = Number(conn.config.pricePerCallUsd ?? 0) || 0;
+    try {
+      await this.db.tx((q) => reserve(q, { orgId: run.org_id, workspaceId: run.workspace_id, runId: run.id, stepId, connectionId: role.connection_id!, amountUsd: price }));
+    } catch (err) {
+      const e = toNodeError(err);
+      throw await refuse(402, "Budget reached", e.message, e.code, policy);
+    }
+
+    const started = Date.now();
+    const ctx: CallContext = {
+      call: {
+        callId: stepId,
+        runId: run.id,
+        parentCallId: agentRow.id,
+        depth: run.depth,
+        nodeId: role.connection_id,
+        input: lookup ? { text: String(args.query) } : { data: args },
+        budget: { usd: price },
+        permissions: lookup ? [`call:node:${role.connection_id}`] : [`call:node:${role.connection_id}`, `call:tool:${role.connection_id}:${node}`],
+        trace: { traceparent: traceparent(run.root_run_id, stepId) },
+        idempotencyKey: `${run.id}:${stepKey}:1`,
+      },
+      signal: AbortSignal.timeout(60_000),
+      emit: () => {},
+    };
+    let text: string;
+    let reported: ReportedUsage | undefined;
+    try {
+      if (lookup) {
+        if (!instance.ports.knowledge) throw new NodeCallError("invalid_request", `${conn.name} does not provide knowledge.`, false);
+        const found = await instance.ports.knowledge.search(args as unknown as KnowledgeSearchRequest, ctx);
+        text = formatPassages((found.passages ?? []).slice(0, Number(args.limit)));
+        reported = found.usage;
+      } else {
+        if (!instance.ports.tool) throw new NodeCallError("invalid_request", `${conn.name} does not provide tools.`, false);
+        const result = await instance.ports.tool.call(node, args, ctx);
+        const data = result.data as { text?: string } | string | null;
+        text = typeof data === "string" ? data : typeof data?.text === "string" && data.text ? data.text : JSON.stringify(data ?? null);
+      }
+    } catch (err) {
+      const e = toNodeError(err);
+      await this.db.tx(async (q) => {
+        await release(q, (await q.query<{ id: string }>(`select id from budget_reservations where step_id = $1`, [stepId]))[0]?.id ?? "");
+        await record(q, { status: "failed", error: e.message, code: e.code, latency: Date.now() - started, policy });
+        await q.query(`update runs set call_count = call_count + 1 where id = $1`, [run.id]);
+        await this.emitRun(q, run.id);
+      });
+      throw new ConclaveError(502, "The call failed", e.message);
+    }
+    const knownCost = typeof reported?.costUsd === "number";
+    const cost = knownCost ? Math.max(0, reported!.costUsd!) : price;
+    const costSource = knownCost ? "reported" : "estimated";
+    await this.db.tx(async (q) => {
+      const [reservation] = await q.query<{ id: string }>(`select id from budget_reservations where step_id = $1`, [stepId]);
+      await record(q, { status: "succeeded", output: text, cost, costSource, latency: Date.now() - started, policy });
+      if (reservation) await settle(q, reservation.id, cost);
+      await q.query(
+        `insert into usage_ledger (id, org_id, workspace_id, run_id, step_id, connection_id, role_key, module_id, model, cost_usd, cost_source, reservation_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [newId(), run.org_id, run.workspace_id, run.id, stepId, role.connection_id, role.key, conn.module_id, node, cost, costSource, reservation?.id ?? null],
+      );
+      await q.query(`update runs set cost_usd = cost_usd + $2, call_count = call_count + 1 where id = $1`, [run.id, cost]);
+      await this.emitRun(q, run.id);
+    });
+    return { output: text, costUsd: cost, stepKey };
+  }
+
   /** Problems that make a role step impossible, checked before money is reserved. */
   /**
    * Everything that can stop a call before money is held: the setup, the
@@ -1469,6 +1700,12 @@ export class Orchestrator {
     const timer = setTimeout(() => controller.abort(new NodeCallError("timeout", "The outside system did not accept the task within 60 s.", true)), 60_000);
     const deadline = new Date(Date.now() + step.timeoutMs);
     const ctx = this.externalContext(run, stepId, conn.id, info, reserveUsd, deadline, idempotencyKey, controller.signal);
+    // An agent gets a key to this task's own tools and knowledge, good while this step runs (SRS 4.12).
+    if (agent) {
+      const token = `cgw_${randomBytes(32).toString("base64url")}`;
+      await this.db.query(`insert into gateway_keys (token_hash, org_id, run_id, step_id, expires_at) values ($1, $2, $3, $4, $5)`, [hashToken(token), run.org_id, run.id, stepId, deadline]);
+      ctx.call.gateway = { url: `${this.opts.publicUrl}/v1/gateway`, token };
+    }
     /** Move the step to waiting, unless the task stopped while the outside system answered. */
     const toWaiting = (patch: Partial<ExternalInput>) =>
       this.db.tx(async (q) => {

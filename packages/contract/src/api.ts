@@ -1,5 +1,10 @@
 import type { CostSource } from "./call";
-import type { InputField, Step, StepKind, WorkflowDefinition } from "./workflow";
+import type {
+  InputField,
+  Step,
+  StepKind,
+  WorkflowDefinition,
+} from "./workflow";
 import type { PortRef } from "./ports";
 
 /** Shapes the REST API returns. Shared with the web app so they never drift. */
@@ -29,13 +34,21 @@ export interface ConfigFieldDto {
   default?: string | number;
 }
 
-export type ConnectionStatus = "working" | "rate_limited" | "signed_out" | "unreachable" | "unknown";
+export type ConnectionStatus =
+  "working" | "rate_limited" | "signed_out" | "unreachable" | "unknown";
 
 export interface ConnectionDto {
   /** The ports this connection provides. For a dock, what its module said in the last test. */
   ports: PortRef[];
   /** Remote, sidecar and bridge docks: the module behind the dock, from the last test. */
-  docked?: { id: string; version: string; name: string; description: string; ports: string[]; permissions: { egress: string[]; secrets: string[] } };
+  docked?: {
+    id: string;
+    version: string;
+    name: string;
+    description: string;
+    ports: string[];
+    permissions: { egress: string[]; secrets: string[] };
+  };
   id: string;
   name: string;
   moduleId: string;
@@ -52,6 +65,110 @@ export interface ConnectionDto {
   usedBy: { workspaceId: string; workspaceName: string }[];
   lastCheckedAt: string | null;
   createdAt: string;
+  /** The catalogue entry it was made from, when it was. */
+  pluginId: string | null;
+  /** The app's logo, served by this server. Absent for local and built-in systems. */
+  logo?: string;
+  /** OAuth connections: whether someone has signed in, and until when the access lasts. */
+  oauth?: { signedIn: boolean; expiresAt: string | null };
+}
+
+/** The shelves of the plugin catalogue. */
+export const PLUGIN_CATEGORIES = [
+  { id: "ai", label: "AI models" },
+  { id: "docs", label: "Docs and notes" },
+  { id: "projects", label: "Projects and tasks" },
+  { id: "chat", label: "Chat and email" },
+  { id: "meetings", label: "Meetings and calendar" },
+  { id: "crm", label: "Sales and CRM" },
+  { id: "marketing", label: "Marketing and SEO" },
+  { id: "support", label: "Customer support" },
+  { id: "finance", label: "Finance and payments" },
+  { id: "commerce", label: "Commerce" },
+  { id: "design", label: "Design and media" },
+  { id: "sites", label: "Websites and content" },
+  { id: "dev", label: "Developer tools" },
+  { id: "cloud", label: "Cloud and hosting" },
+  { id: "data", label: "Data and analytics" },
+  { id: "databases", label: "Databases" },
+  { id: "monitoring", label: "Monitoring and incidents" },
+  { id: "security", label: "Security and identity" },
+  { id: "search", label: "Search and web data" },
+  { id: "files", label: "Files and storage" },
+  { id: "people", label: "People and hiring" },
+  { id: "automation", label: "Automation" },
+  { id: "research", label: "Research and reference" },
+  { id: "social", label: "Social and community" },
+  { id: "other", label: "Other" },
+] as const;
+export type PluginCategory = (typeof PLUGIN_CATEGORIES)[number]["id"];
+
+/** How a plugin signs in: you sign in with the service, you paste a key, or nothing. */
+export type PluginAuth = "oauth" | "key" | "none";
+
+/** One field a person fills to connect a plugin. Values land in the connection's config under `key`. */
+export interface PluginFieldDto {
+  key: string;
+  label: string;
+  type: "string" | "url" | "secret" | "number";
+  required: boolean;
+  placeholder?: string;
+  help?: string;
+  /** For MCP servers that take several headers: this field is sent as that header. */
+  header?: string;
+}
+
+/**
+ * An entry of the plugin catalogue: a service, and how to reach it with one of
+ * the installed modules. Connecting one creates an ordinary connection.
+ */
+export interface PluginDto {
+  /** "notion"; "mcp:<registry name>" for the MCP directory; "custom:<id>" for your organisation's. */
+  id: string;
+  name: string;
+  description: string;
+  category: PluginCategory;
+  /** The service's domain, such as notion.com. */
+  publisher: string;
+  source: "featured" | "directory" | "custom";
+  /** What it becomes: tools (MCP or a REST API), a model provider, an outside workflow, an agent or knowledge. */
+  kind: "mcp" | "api" | "model" | "workflow" | "agent" | "knowledge";
+  moduleId: string;
+  /** Config the plugin sets for you. */
+  values: Record<string, string | number>;
+  /** What you fill in. */
+  fields: PluginFieldDto[];
+  auth: PluginAuth;
+  website?: string;
+  /** The app's logo, served by this server ("/v1/logos/…"). Absent when there is none. */
+  logo?: string;
+  /** The publisher's identity was checked: the registry verified the domain, or it is in Conclave's list. */
+  verified: boolean;
+}
+
+export interface PluginPageDto {
+  plugins: PluginDto[];
+  /** How many match, across every page. */
+  total: number;
+  /** Pass back as `cursor` for the next page. */
+  next: string | null;
+  /** Matches per category, for the filter. */
+  categories: { id: PluginCategory; count: number }[];
+}
+
+export interface CustomPluginInput {
+  name: string;
+  description?: string;
+  category: PluginCategory;
+  kind: "mcp" | "api";
+  /** The MCP server URL, or the API's base URL. */
+  url: string;
+  auth: PluginAuth;
+  /** REST APIs: how the key is sent, and an OpenAPI description to read operations from. */
+  authType?: "bearer" | "header" | "basic" | "query";
+  authName?: string;
+  openapiUrl?: string;
+  website?: string;
 }
 
 export interface ConnectionTestDto {
@@ -121,7 +238,8 @@ export interface TaskTypeInput {
 
 /** Body for adding a role from the editor. */
 /** Ports a role can be filled on. */
-export type RolePort = "model@1" | "tool@1" | "agent@1" | "workflow@1" | "knowledge@1";
+export type RolePort =
+  "model@1" | "tool@1" | "agent@1" | "workflow@1" | "knowledge@1";
 
 export interface RoleInput {
   key?: string;
@@ -160,13 +278,27 @@ export interface TemplateDto {
   name: string;
   description: string;
   roles: { key: string; name: string; description: string; port: string }[];
-  taskTypes: { key: string; name: string; steps: { key: string; kind: StepKind; label: string }[] }[];
+  taskTypes: {
+    key: string;
+    name: string;
+    steps: { key: string; kind: StepKind; label: string }[];
+  }[];
   budget: { taskUsd: number; monthUsd: number };
 }
 
-export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
+export type RunStatus =
+  "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
 /** not_taken: no taken connector led to the step, so it never ran (WF-009). */
-export type StepStatus = "pending" | "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "superseded" | "skipped" | "not_taken";
+export type StepStatus =
+  | "pending"
+  | "running"
+  | "waiting"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "superseded"
+  | "skipped"
+  | "not_taken";
 
 export interface StepDto {
   id: string;
@@ -232,11 +364,19 @@ export interface RunDetailDto extends RunSummaryDto {
   output: string | null;
   steps: StepDto[];
   /** The task whose workspace step started this one, if any. */
-  parent: { id: string; workspaceId: string; title: string; stepKey: string } | null;
+  parent: {
+    id: string;
+    workspaceId: string;
+    title: string;
+    stepKey: string;
+  } | null;
   depth: number;
+  /** The schedule or webhook that started this task, when a person did not. */
+  startedBy?: { kind: "schedule" | "webhook"; name: string };
 }
 
-export type InboxKind = "approval" | "result" | "problem" | "budget" | "question";
+export type InboxKind =
+  "approval" | "result" | "problem" | "budget" | "question";
 
 export interface InboxItemDto {
   id: string;
@@ -456,13 +596,27 @@ export interface PolicyRuleDto {
 export interface WorkspacePoliciesDto {
   rules: PolicyRuleDto[];
   /** The connections this workspace's roles use, with the tools its tool roles call. */
-  connections: { id: string; name: string; moduleId: string; roles: string[]; tools: string[] }[];
+  connections: {
+    id: string;
+    name: string;
+    moduleId: string;
+    roles: string[];
+    tools: string[];
+  }[];
 }
 
 // ------------------------------------------------- trace, insights and audit
 
 /** What kind of system did the work in a span. */
-export type SpanSystem = "model" | "tool" | "agent" | "workflow" | "knowledge" | "person" | "workspace" | "logic";
+export type SpanSystem =
+  | "model"
+  | "tool"
+  | "agent"
+  | "workflow"
+  | "knowledge"
+  | "person"
+  | "workspace"
+  | "logic";
 
 /**
  * One piece of work in a task's trace: a task, a sub-task, or one attempt of
@@ -490,7 +644,12 @@ export interface TraceSpanDto {
   /** Sub-tasks: the run number within a repeat. */
   iteration: number;
   /** The node that did the work: its role, connection and module. */
-  node: { label: string | null; connectionId: string | null; connectionName: string | null; moduleId: string | null } | null;
+  node: {
+    label: string | null;
+    connectionId: string | null;
+    connectionName: string | null;
+    moduleId: string | null;
+  } | null;
   /** Everything spent under this span, sub-tasks included. */
   costUsd: number;
   /** Spent by this span itself. */
@@ -508,7 +667,12 @@ export interface TraceSpanDto {
   /** W3C traceparent sent to the outside system with this call. */
   traceparent: string | null;
   /** A person's decision on an approval or an agent's question. */
-  decision: { decision: string | null; by: string | null; at: string | null; note: string | null } | null;
+  decision: {
+    decision: string | null;
+    by: string | null;
+    at: string | null;
+    note: string | null;
+  } | null;
   /** What the rules said about this call, before any money was held. */
   policy: PolicyDecisionDto | null;
   /** True when the span is in a personal workspace the caller cannot see; details are left out. */
@@ -541,7 +705,14 @@ export interface TraceDto {
   budgetUsd: number;
   spans: TraceSpanDto[];
   systems: TraceSystemDto[];
-  counts: { tasks: number; calls: number; retries: number; failures: number; decisions: number; workspaces: number };
+  counts: {
+    tasks: number;
+    calls: number;
+    retries: number;
+    failures: number;
+    decisions: number;
+    workspaces: number;
+  };
 }
 
 export interface UsageSliceDto {
@@ -569,7 +740,15 @@ export interface NodeHealthDto {
 export interface UsageInsightsDto {
   days: number;
   since: string;
-  totals: { costUsd: number; calls: number; inputTokens: number; outputTokens: number; tasks: number; tasksFailed: number; tasksDone: number };
+  totals: {
+    costUsd: number;
+    calls: number;
+    inputTokens: number;
+    outputTokens: number;
+    tasks: number;
+    tasksFailed: number;
+    tasksDone: number;
+  };
   /** The same number of days before `since`, for comparison. */
   previous: { costUsd: number; calls: number };
   /** One entry per day, oldest first, with days that had no spend. */
@@ -597,4 +776,496 @@ export interface AuditPageDto {
   entries: AuditEntryDto[];
   /** Pass as `before` to read older entries; null at the end. */
   next: string | null;
+}
+
+// ----------------------------------------------------------------- triggers
+
+/** When a schedule fires. Daily times are in the schedule's own time zone. */
+export type TriggerSchedule =
+  | { mode: "interval"; everyMinutes: number }
+  | {
+      mode: "daily";
+      at: string;
+      timeZone: string;
+      /** 0 is Sunday. Omitted means every day. */ days?: number[];
+    };
+
+export interface TriggerDto {
+  id: string;
+  workspaceId: string;
+  taskTypeId: string;
+  taskTypeName: string;
+  kind: "schedule" | "webhook";
+  name: string;
+  schedule: TriggerSchedule | null;
+  /** A template for each brief field. Webhooks read {{payload.field}}; all triggers have {{date}} and {{time}}. */
+  brief: Record<string, string>;
+  enabled: boolean;
+  /** Tasks it starts run as this person, with their permissions. */
+  createdByName: string | null;
+  lastFiredAt: string | null;
+  nextFireAt: string | null;
+  lastRunId: string | null;
+  /** Why the last attempt started nothing, when it did not. */
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface TriggerInput {
+  name: string;
+  kind: "schedule" | "webhook";
+  taskTypeId: string;
+  schedule?: TriggerSchedule;
+  brief?: Record<string, string>;
+}
+
+// ------------------------------------------------------------------ gateway
+
+/** What an outside agent may see of the task it is working on, through its gateway key. */
+export interface GatewayContextDto {
+  task: { id: string; title: string; brief: Record<string, string> };
+  /** The step the agent is doing. */
+  step: string;
+  /** Outputs of the steps that have finished, by step key. */
+  outputs: Record<string, string>;
+  budget: { limitUsd: number; spentUsd: number; leftUsd: number };
+  /** Roles of the workspace the agent may call: tools and knowledge, filled with a node. */
+  roles: {
+    key: string;
+    name: string;
+    port: "tool@1" | "knowledge@1";
+    node: string;
+    description: string;
+  }[];
+}
+
+export interface GatewayCallDto {
+  /** The tool's answer, or the passages, numbered with where each came from. */
+  output: string;
+  costUsd: number;
+  /** The step row the call was recorded as, under the agent's step in the trace. */
+  stepKey: string;
+}
+
+// ---------------------------------------------------------------------- map
+
+/** What really ran, as a graph: workspaces, the connections they called, and the workspaces they handed work to. */
+export interface ExecutionMapDto {
+  days: number;
+  workspaces: { id: string; name: string; tasks: number; costUsd: number }[];
+  connections: {
+    id: string;
+    name: string;
+    moduleId: string;
+    system: SpanSystem;
+    calls: number;
+    costUsd: number;
+  }[];
+  /** A workspace called a connection. */
+  calls: {
+    workspaceId: string;
+    connectionId: string;
+    calls: number;
+    failures: number;
+    costUsd: number;
+  }[];
+  /** A workspace started sub-tasks in another, or in itself. */
+  handoffs: { fromWorkspaceId: string; toWorkspaceId: string; tasks: number }[];
+}
+
+// ------------------------------------------------------------- local models
+
+/** Where a model runs: "auto" lets the fit mode decide, "cpu" keeps it off the GPU, "gpu" puts as much as fits on it. */
+export type LocalDevice = "auto" | "gpu" | "cpu";
+/** How the engine trades speed for memory when it places a model. */
+export type LocalFitMode = "performance" | "balanced" | "memory";
+
+/**
+ * Settings for one local model, as model runners name them (num_ctx, top_k and so on). Unset means the
+ * model's default. They fall in three groups: loading (a change reloads the model), generation (applies
+ * to the next call, no reload) and lifecycle (how long it stays and how many calls wait).
+ */
+export interface LocalModelSettings {
+  // Loading: a change reloads the model.
+  device?: LocalDevice;
+  fitMode?: LocalFitMode;
+  /** Tokens the model can see at once (num_ctx). */
+  contextSize?: number;
+  /** Layers on the GPU; unset lets the fit mode choose (num_gpu). */
+  gpuLayers?: number;
+  /** CPU threads; unset uses what the machine has (num_thread). */
+  threads?: number;
+  /** Tokens read in one step (num_batch). */
+  batchSize?: number;
+  /** Unset lets the engine decide. */
+  flashAttention?: boolean;
+  /** Calls the model answers at the same time; each holds its own context memory (num_parallel). */
+  parallel?: number;
+  // Generation: per call, no reload.
+  temperature?: number;
+  topP?: number;
+  topK?: number;
+  minP?: number;
+  repeatPenalty?: number;
+  repeatLastN?: number;
+  /** Longest answer in tokens (num_predict). */
+  maxTokens?: number;
+  /** Most tokens a reasoning model may think for; unset is no limit. */
+  thinkingBudget?: number;
+  seed?: number;
+  // Lifecycle.
+  /** Minutes to stay loaded after the last call (keep_alive). 0 unloads at once. */
+  keepAliveMinutes?: number;
+  /** Calls that may wait for this model before new ones are turned away. */
+  queueLimit?: number;
+}
+
+export const LOAD_SETTINGS = [
+  "device",
+  "fitMode",
+  "contextSize",
+  "gpuLayers",
+  "threads",
+  "batchSize",
+  "flashAttention",
+  "parallel",
+] as const;
+export const GENERATION_SETTINGS = [
+  "temperature",
+  "topP",
+  "topK",
+  "minP",
+  "repeatPenalty",
+  "repeatLastN",
+  "maxTokens",
+  "thinkingBudget",
+  "seed",
+] as const;
+export const LIFECYCLE_SETTINGS = ["keepAliveMinutes", "queueLimit"] as const;
+export type LocalGenerationSettings = Pick<
+  LocalModelSettings,
+  (typeof GENERATION_SETTINGS)[number]
+>;
+
+/** What a model is best at, from its name and architecture. Embedding models cannot chat. */
+export type LocalModelKind = "chat" | "coding" | "reasoning" | "embedding";
+
+/**
+ * A Local models connection's setup, kept in its config. Profiles are saved generation settings;
+ * an alias is a friendly name for a model with an optional profile, so two roles can share one loaded
+ * model with different settings; routing picks a model per request for the "auto" model.
+ */
+export interface LocalSetupDto {
+  models: string[];
+  /** Per model, and "*" for all of them. */
+  settings: Record<string, LocalModelSettings>;
+  profiles: Record<string, LocalGenerationSettings>;
+  aliases: Record<string, { model: string; profile?: string }>;
+  routing: {
+    enabled: boolean;
+    coding?: string;
+    reasoning?: string;
+    chat?: string;
+  };
+}
+
+/** Which folder a model was found in: "conclave" for its own, or the app that keeps it there. */
+export type LocalModelSource = string;
+
+export interface LocalModelDto {
+  /** The name roles use, e.g. "deepseek-r1:8b" or "Qwen3-4B-Q4_K_M". */
+  id: string;
+  name: string;
+  source: LocalModelSource;
+  /** Where the file is, for the people who manage this server. */
+  path: string;
+  sizeBytes: number;
+  architecture: string | null;
+  /** "8B", from the file, or counted. */
+  parameters: string | null;
+  /** "Q4_K_M" and the like. */
+  quantization: string | null;
+  /** The longest context it was trained for. */
+  trainContextSize: number | null;
+  layers: number | null;
+  kind: LocalModelKind;
+  /** Where it would go on this machine with its usual settings. */
+  fits: LocalFitDto["placement"] | null;
+  /** Downloaded by Conclave, so Conclave may delete it. */
+  deletable: boolean;
+  /** Defaults the publisher shipped with the file, such as a temperature. */
+  defaults: LocalModelSettings;
+  /** Will not run: an unreadable file, a header that fails checks. */
+  problem: string | null;
+  /** Runs, with a catch: too large to load, slow here, not for chat, an architecture this engine may not know. */
+  warning: string | null;
+  /** Where Conclave downloaded it from; null for other apps' models. */
+  origin: {
+    repo: string;
+    revision: string | null;
+    file: string;
+    sha256: string[];
+    verified: boolean;
+    downloadedAt: string;
+  } | null;
+}
+
+/** One step of a backend diagnosis. "pending" is a step that runs later, such as the first answer on the GPU. */
+export type BackendStepState =
+  "passed" | "failed" | "warning" | "skipped" | "pending";
+export type BackendStepKey =
+  | "hardware"
+  | "driver"
+  | "binary"
+  | "dependencies"
+  | "loading"
+  | "initialization"
+  | "inference";
+
+/** What to do about a step that failed, in words, with a command to copy or a page to open where there is one. */
+export interface BackendFixDto {
+  text: string;
+  command: string | null;
+  url: string | null;
+}
+
+export interface BackendStepDto {
+  key: BackendStepKey;
+  label: string;
+  state: BackendStepState;
+  /** The result in a word or two: "Passed", "Missing", "Blocked". */
+  result: string;
+  detail: string | null;
+  fix: BackendFixDto | null;
+}
+
+/**
+ * Why a backend is or is not usable here, from the hardware up to a real answer on it, so the app never
+ * calls a backend supported when it cannot start.
+ */
+export interface BackendDiagnosticDto {
+  backend: string;
+  name: string;
+  /** It started for real in a check. */
+  available: boolean;
+  /** The engine runs on it now. */
+  inUse: boolean;
+  /** One line: "CUDA unavailable: CUDA runtime libraries missing". */
+  summary: string;
+  devices: string[];
+  steps: BackendStepDto[];
+}
+
+export interface LocalHardwareDto {
+  /** "ready", "starting", "blocked" (an OS policy stopped the engine), "unavailable" or "off". */
+  engine: "ready" | "starting" | "blocked" | "unavailable" | "off";
+  engineDetail: string | null;
+  /** "cuda", "vulkan", "metal" or null for CPU only. */
+  gpu: string | null;
+  gpuNames: string[];
+  /** What the engine can use here (each backend started once to check), and what it was asked for. */
+  backends: {
+    supported: string[];
+    preferred: string;
+    /** Each backend this platform can have, diagnosed step by step; available only once it started for real. */
+    diagnostics: BackendDiagnosticDto[];
+    /** When the backends were last checked; null while the first check runs. */
+    checkedAt: string | null;
+  };
+  vramTotal: number;
+  vramFree: number;
+  ramTotal: number;
+  ramFree: number;
+  cpuThreads: number;
+  platform: string;
+  /** Conclave runs in a container, so it sees only mounted folders and cannot start programs on the host. */
+  container: boolean;
+  modelsDir: string;
+  /** Disk Conclave's own models take, the most they may take, and what is free. */
+  disk: { usedBytes: number; quotaBytes: number; freeBytes: number };
+  /** Calls answered at once across all models; the rest wait. */
+  concurrency: number;
+  /** Folders searched, and how many models each had. */
+  folders: { path: string; source: LocalModelSource; models: number }[];
+}
+
+export interface LocalModelsDto {
+  hardware: LocalHardwareDto;
+  models: LocalModelDto[];
+}
+
+/** What a model needs at given settings, and the most this machine can give it. */
+export interface LocalFitDto {
+  modelId: string;
+  /** The largest context that fits in memory, up to what it was trained for. */
+  maxContextSize: number;
+  trainContextSize: number;
+  layers: number;
+  /** Layers that go to the GPU at these settings. */
+  gpuLayers: number;
+  ramBytes: number;
+  vramBytes: number;
+  /** Memory other loaded models hold, which this one has to share with. */
+  heldRamBytes: number;
+  heldVramBytes: number;
+  /** "gpu" all on the GPU, "split" part on each, "cpu" none on the GPU, "too-large" will not load. */
+  placement: "gpu" | "split" | "cpu" | "too-large";
+  /** Why, in a sentence, when it will not load or runs slowly. */
+  note: string | null;
+  /** Settings filled in with defaults, as they would load. */
+  settings: Required<
+    Pick<
+      LocalModelSettings,
+      | "device"
+      | "fitMode"
+      | "contextSize"
+      | "batchSize"
+      | "parallel"
+      | "temperature"
+      | "topP"
+      | "topK"
+      | "minP"
+      | "repeatPenalty"
+      | "repeatLastN"
+      | "maxTokens"
+      | "keepAliveMinutes"
+      | "queueLimit"
+    >
+  > &
+    LocalModelSettings;
+}
+
+export interface LocalRunningDto {
+  modelId: string;
+  path: string;
+  contextSize: number;
+  gpuLayers: number;
+  parallel: number;
+  ramBytes: number;
+  vramBytes: number;
+  loadedAt: string;
+  /** How long loading took. */
+  loadMs: number;
+  lastUsedAt: string;
+  /** When it unloads if nothing calls it. */
+  unloadsAt: string | null;
+  /** Calls answering now, and waiting. */
+  active: number;
+  queued: number;
+  busy: boolean;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Output tokens per second over the last call. */
+  tokensPerSecond: number | null;
+  /** Time to the first token of the last call. */
+  firstTokenMs: number | null;
+  /** "stalled" stopped producing tokens and was stopped; "failed" broke and reloads on the next call. */
+  health: "ok" | "stalled" | "failed";
+  lastError: string | null;
+}
+
+/** A short fixed run: how fast a model loads, starts answering and writes here. */
+export interface LocalBenchmarkDto {
+  modelId: string;
+  at: string;
+  loadMs: number;
+  firstTokenMs: number;
+  promptTokensPerSecond: number | null;
+  tokensPerSecond: number;
+  outputTokens: number;
+  contextSize: number;
+  gpuLayers: number;
+  layers: number;
+}
+
+export interface HubModelDto {
+  /** "owner/repo" on Hugging Face. */
+  repo: string;
+  author: string;
+  name: string;
+  downloads: number;
+  likes: number;
+  updatedAt: string | null;
+  gated: boolean;
+  tags: string[];
+  /** Billions of parameters, read from the name; null when it does not say. */
+  parametersB: number | null;
+  kind: LocalModelKind;
+  /** A Q4_K_M file's likely size, and where it would go here. */
+  estimatedBytes: number | null;
+  fits: HubFileDto["fits"] | null;
+  /** Why it may not suit this machine or chat. */
+  warning: string | null;
+}
+
+export interface HubFileDto {
+  /** The first file; split models list their parts together. */
+  file: string;
+  parts: number;
+  sizeBytes: number;
+  quantization: string | null;
+  /** Fits this machine with a modest context. */
+  fits: "gpu" | "split" | "cpu" | "too-large";
+  /** Already on this machine. */
+  downloaded: boolean;
+  /** Each part with its size and checksum, as Hugging Face lists them. */
+  partList: { file: string; sizeBytes: number; sha256: string | null }[];
+}
+
+export interface HubRepoDto extends HubModelDto {
+  files: HubFileDto[];
+  /** The file to offer first: the best quality that fits. */
+  recommended: string | null;
+  contextSize: number | null;
+  architecture: string | null;
+  /** The commit downloads are pinned to. */
+  revision: string | null;
+}
+
+/** Models picked for this machine, by what they are for, and popular ones that will not run here. */
+export interface HubSuggestionsDto {
+  summary: string;
+  groups: {
+    kind: LocalModelKind | "small";
+    label: string;
+    models: (HubModelDto & { reason: string })[];
+  }[];
+  wontRun: (HubModelDto & { reason: string })[];
+}
+
+export interface LocalDownloadDto {
+  id: string;
+  repo: string;
+  file: string;
+  state: "downloading" | "verifying" | "done" | "failed" | "cancelled";
+  totalBytes: number;
+  downloadedBytes: number;
+  bytesPerSecond: number;
+  error: string | null;
+  startedAt: string;
+  /** The model's id once it is done. */
+  modelId: string | null;
+  /** Checked against Hugging Face's checksum. */
+  verified: boolean;
+}
+
+/** A model runner on this machine or another: whether it runs, whether it is installed here, and its models. */
+export interface RunnerStatusDto {
+  host: string;
+  running: boolean;
+  version: string | null;
+  /** Found on this machine. null when Conclave cannot tell (another machine, or a container). */
+  installed: boolean | null;
+  /** Conclave can start it: installed here, and the address is this machine. */
+  canStart: boolean;
+  container: boolean;
+  models: {
+    name: string;
+    sizeBytes: number;
+    parameters: string | null;
+    quantization: string | null;
+    family: string | null;
+  }[];
+  detail: string;
 }

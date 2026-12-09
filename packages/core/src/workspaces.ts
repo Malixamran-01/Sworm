@@ -294,6 +294,40 @@ export class Workspaces {
     return this.get(actor, workspaceId);
   }
 
+  /** Rename a workspace or change its one-line description. */
+  async rename(actor: Actor, workspaceId: string, input: { name?: string; description?: string }): Promise<WorkspaceDetailDto> {
+    const name = input.name?.trim();
+    if (input.name !== undefined && !name) throw invalid(["A workspace needs a name."]);
+    if (name && name.length > 80) throw invalid(["Keep the name under 80 characters."]);
+    await this.db.tx(async (q) => {
+      await this.row(q, actor, workspaceId);
+      await q.query(`update workspaces set name = coalesce($2, name), description = coalesce($3, description), version = version + 1 where id = $1`, [
+        workspaceId,
+        name ?? null,
+        input.description?.trim() ?? null,
+      ]);
+      const [ws] = await q.query<{ version: number }>(`select version from workspaces where id = $1`, [workspaceId]);
+      await this.snapshot(q, actor, workspaceId, ws!.version);
+    });
+    await audit(this.db, actor, "workspace.renamed", workspaceId, { name: name ?? null });
+    return this.get(actor, workspaceId);
+  }
+
+  /**
+   * Delete a workspace. It is archived, not erased: its tasks, results and audit trail stay readable
+   * to the organisation's records, and nothing new can start in it. Active tasks must end first.
+   */
+  async archive(actor: Actor, workspaceId: string): Promise<void> {
+    await this.db.tx(async (q) => {
+      const row = await this.row(q, actor, workspaceId);
+      const active = num(row.waiting_tasks) + num(row.running_tasks);
+      if (active > 0) throw conflict(`${active} task${active === 1 ? " is" : "s are"} still running or waiting here. Let ${active === 1 ? "it" : "them"} finish or cancel ${active === 1 ? "it" : "them"} first.`);
+      await q.query(`update workspaces set archived_at = now() where id = $1`, [workspaceId]);
+      await q.query(`update triggers set enabled = false where workspace_id = $1`, [workspaceId]);
+    });
+    await audit(this.db, actor, "workspace.deleted", workspaceId, {});
+  }
+
   /** Portable package with no secrets or node choices (WS-005). Importing it gives the same roles and task types. */
   async exportPackage(actor: Actor, workspaceId: string): Promise<WorkspaceTemplate> {
     const ws = await this.get(actor, workspaceId);

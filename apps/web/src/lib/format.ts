@@ -1,5 +1,7 @@
 export const money = (usd: number): string => {
   if (usd === 0) return "$0.00";
+  // An amount too small to show is said, not printed as zeros.
+  if (Math.abs(usd) < 0.00005) return "under $0.0001";
   if (Math.abs(usd) < 0.01) return `$${usd.toFixed(4)}`;
   return `$${usd.toFixed(2)}`;
 };
@@ -46,6 +48,11 @@ export const greeting = (): string => {
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 };
 
-export const stepLabel = (key: string): string => key.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+export const stepLabel = (key: string): string => {
+  // "research~2" is the second call the agent doing "research" made through its gateway.
+  const [base, n] = key.split("~");
+  const label = base!.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  return n ? `${label}, call ${n}` : label;
+};
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
