@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
@@ -36,6 +36,50 @@ export interface OAuthState {
   expiresAt?: number;
   /** The redirect URI the client was registered with. */
   redirectUri: string;
+  /** "chatgpt": Sign in with ChatGPT, which this file speaks itself (see chatgpt below). */
+  kind?: "chatgpt";
+  /** Sign in with ChatGPT: the last ID token, sent as a hint when signing in again. */
+  idToken?: string;
+}
+
+/**
+ * Sign in with ChatGPT, for open-source and locally hosted apps: a person's
+ * ChatGPT plan pays for their requests, with no API key. It differs from
+ * plain OAuth in a few ways, all from OpenAI's guide:
+ * - the first sign-in uses client_id "dynamic_agent_client", and the callback
+ *   returns the client this app was issued, which is saved and reused;
+ * - the callback must be a loopback address on 127.0.0.1 (never "localhost"),
+ *   so it works only when Conclave runs on the person's own computer;
+ * - each host sends the same opaque ext_agent_host_id every time.
+ */
+export const CHATGPT = {
+  authorize: "https://auth.openai.com/api/accounts/authorize",
+  token: "https://auth.openai.com/api/accounts/oauth/token",
+  issuer: "https://auth.openai.com",
+  resource: "https://api.openai.com/v1",
+  scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+  firstClient: "dynamic_agent_client",
+  module: "conclave/chatgpt-plan",
+} as const;
+
+/** The loopback callback Sign in with ChatGPT needs, or null when Conclave is not on this computer. */
+export function loopbackRedirect(publicUrl: string): string | null {
+  const u = new URL(publicUrl);
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || u.protocol !== "http:") return null;
+  return `http://127.0.0.1:${u.port || "80"}/v1/oauth/callback`;
+}
+
+const b64url = (buf: Buffer) => buf.toString("base64url");
+
+/** The claims of a JWT, without checking its signature (it came straight from the token endpoint over TLS). */
+function claims(jwt: string | undefined): Record<string, unknown> | null {
+  const part = jwt?.split(".")[1];
+  if (!part) return null;
+  try {
+    return JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 interface Pending {
@@ -44,6 +88,8 @@ interface Pending {
   verifier: string;
   state: OAuthState;
   at: number;
+  /** Sign in with ChatGPT: the nonce the ID token must carry. */
+  idNonce?: string;
 }
 
 const PENDING_TTL = 15 * 60_000;
@@ -59,10 +105,69 @@ export class OAuthFlows {
   private readonly pending = new Map<string, Pending>();
   private readonly fetchImpl: typeof fetch;
   readonly redirectUri: string;
+  /** Sign in with ChatGPT's callback, when Conclave runs on this computer. */
+  readonly loopback: string | null;
+  private readonly hostId: string;
 
-  constructor(publicUrl: string, fetchImpl: typeof fetch = fetch) {
+  constructor(publicUrl: string, fetchImpl: typeof fetch = fetch, hostId?: string) {
     this.redirectUri = `${publicUrl.replace(/\/+$/, "")}/v1/oauth/callback`;
+    this.loopback = loopbackRedirect(publicUrl);
     this.fetchImpl = fetchImpl;
+    this.hostId = hostId ?? `urn:uuid:${randomUUID()}`;
+  }
+
+  /** Sign in with ChatGPT: the address to open. */
+  private startChatGpt(actor: Actor, connectionId: string, previous: OAuthState | null): { authorizeUrl: string } {
+    if (!this.loopback) {
+      throw invalid([
+        "Signing in with ChatGPT works only when Conclave runs on your own computer: OpenAI sends the sign-in back to this computer's own address. On a shared server, use an OpenAI API key instead.",
+      ]);
+    }
+    const again = previous?.kind === "chatgpt" && previous.client.client_id !== CHATGPT.firstClient ? previous : null;
+    const clientId = again?.client.client_id ?? CHATGPT.firstClient;
+    const verifier = b64url(randomBytes(32));
+    const nonce = b64url(randomBytes(24));
+    const idNonce = b64url(randomBytes(16));
+    const url = new URL(CHATGPT.authorize);
+    const params: Record<string, string> = {
+      client_id: clientId,
+      response_type: "code",
+      redirect_uri: this.loopback,
+      scope: CHATGPT.scope,
+      resource: CHATGPT.resource,
+      state: nonce,
+      nonce: idNonce,
+      code_challenge: b64url(createHash("sha256").update(verifier).digest()),
+      code_challenge_method: "S256",
+      ext_agent_host_id: this.hostId,
+      ...(again ? (again.idToken ? { id_token_hint: again.idToken } : {}) : { agent_name_hint: "Conclave" }),
+    };
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    const state: OAuthState = {
+      kind: "chatgpt",
+      authServer: CHATGPT.issuer,
+      metadata: { issuer: CHATGPT.issuer, authorization_endpoint: CHATGPT.authorize, token_endpoint: CHATGPT.token, response_types_supported: ["code"] },
+      client: { client_id: clientId },
+      resource: CHATGPT.resource,
+      redirectUri: this.loopback,
+      ...(again?.idToken ? { idToken: again.idToken } : {}),
+    };
+    this.pending.set(nonce, { actor, connectionId, verifier, state, at: Date.now(), idNonce });
+    return { authorizeUrl: url.href };
+  }
+
+  /** Form-encoded POST to Sign in with ChatGPT's token endpoint. */
+  private async chatGptToken(body: Record<string, string>): Promise<{ access_token: string; refresh_token?: string; id_token?: string; expires_in?: number; scope?: string }> {
+    const res = await this.fetchImpl(CHATGPT.token, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: new URLSearchParams(body).toString(),
+    });
+    const text = await res.text();
+    if (!res.ok) throw invalid([`ChatGPT refused the sign-in (${res.status}): ${text.slice(0, 200)}`]);
+    const tokens = JSON.parse(text) as { access_token?: string };
+    if (!tokens.access_token) throw invalid(["ChatGPT did not send an access token."]);
+    return tokens as { access_token: string };
   }
 
   /** The address to send the person to, to sign in. */
@@ -72,6 +177,7 @@ export class OAuthFlows {
     let state: OAuthState;
     let scope: string | undefined;
 
+    if (target.moduleId === CHATGPT.module) return this.startChatGpt(actor, connectionId, previous);
     if (target.moduleId === "conclave/mcp") {
       const serverUrl = String(target.config.url ?? "");
       if (!serverUrl) throw invalid(["This connection has no server URL."]);
@@ -146,10 +252,34 @@ export class OAuthFlows {
   }
 
   /** The service sent the person back with a code: trade it for tokens. */
-  async finish(nonce: string, code: string): Promise<{ actor: Actor; connectionId: string; secrets: Record<string, string> }> {
+  async finish(nonce: string, code: string, issuedClientId?: string): Promise<{ actor: Actor; connectionId: string; secrets: Record<string, string> }> {
     const pending = this.pending.get(nonce);
     this.pending.delete(nonce);
     if (!pending || Date.now() - pending.at > PENDING_TTL) throw invalid(["This sign-in has expired. Start it again from the connection."]);
+    if (pending.state.kind === "chatgpt") {
+      const asked = String(pending.state.client.client_id);
+      // The first sign-in returns this app's own client; a later one may leave it out, but must never swap it.
+      const clientId = asked === CHATGPT.firstClient ? issuedClientId : (issuedClientId ?? asked);
+      if (!clientId || clientId === CHATGPT.firstClient) throw invalid(["ChatGPT did not say which client it issued. Start the sign-in again."]);
+      if (asked !== CHATGPT.firstClient && clientId !== asked) throw invalid(["ChatGPT answered for a different app registration, so the sign-in was not used."]);
+      const tokens = await this.chatGptToken({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        code,
+        code_verifier: pending.verifier,
+        redirect_uri: pending.state.redirectUri,
+        resource: CHATGPT.resource,
+      });
+      const id = claims(tokens.id_token);
+      if (id && (id.nonce !== pending.idNonce || (id.aud !== clientId && !(Array.isArray(id.aud) && id.aud.includes(clientId))))) {
+        throw invalid(["The sign-in answer did not match the one Conclave asked for, so it was not used."]);
+      }
+      if (tokens.scope && !tokens.scope.split(/[\s+]+/).includes("chatgpt.tokens.use.direct")) {
+        throw invalid(["You signed in, but did not allow Conclave to use your ChatGPT plan. Sign in again and allow it."]);
+      }
+      const state: OAuthState = { ...pending.state, client: { client_id: clientId }, ...(tokens.id_token ? { idToken: tokens.id_token } : {}) };
+      return { actor: pending.actor, connectionId: pending.connectionId, secrets: secretsFor(state, { ...tokens, token_type: "bearer" }) };
+    }
     const tokens = await exchangeAuthorization(pending.state.authServer, {
       ...(pending.state.metadata ? { metadata: pending.state.metadata } : {}),
       clientInformation: pending.state.client,
@@ -169,6 +299,11 @@ export class OAuthFlows {
   async refreshIfDue(secrets: Record<string, string>): Promise<Record<string, string> | null> {
     const state = parseState(secrets.oauth);
     if (!state?.refreshToken || !state.expiresAt || state.expiresAt - Date.now() > 60_000) return null;
+    if (state.kind === "chatgpt") {
+      // Refresh tokens are single-use: each refresh returns the next one. Omitting scope keeps the grant.
+      const tokens = await this.chatGptToken({ grant_type: "refresh_token", client_id: String(state.client.client_id), refresh_token: state.refreshToken, resource: CHATGPT.resource });
+      return secretsFor(state, { ...tokens, token_type: "bearer", refresh_token: tokens.refresh_token ?? state.refreshToken });
+    }
     const tokens = await refreshAuthorization(state.authServer, {
       ...(state.metadata ? { metadata: state.metadata } : {}),
       clientInformation: state.client,

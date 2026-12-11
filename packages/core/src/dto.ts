@@ -1,5 +1,6 @@
 import type { ChildRunDto, CostSource, InboxItemDto, InboxKind, RunDetailDto, RunStatus, RunSummaryDto, StepDto, StepStatus, WorkflowDefinition } from "@conclave/contract";
 import { iso, num, type Queryable } from "@conclave/db";
+import { toFileDtos, type FileRef } from "./files";
 
 export interface RunRow {
   id: string;
@@ -21,6 +22,7 @@ export interface RunRow {
   workflow: WorkflowDefinition;
   status: RunStatus;
   output: string | null;
+  files?: FileRef[] | null;
   error: string | null;
   budget_usd: string | number;
   cost_usd: string | number;
@@ -53,6 +55,7 @@ export interface StepRow {
   cost_source: CostSource | null;
   latency_ms: number | null;
   retry_at: Date | null;
+  files?: FileRef[] | null;
   round?: number;
   policy?: { effect: "allow" | "ask" | "deny"; allowed: boolean; source: string | null; reason: string } | null;
   created_at: Date;
@@ -96,6 +99,7 @@ export function toStepDto(row: StepRow): StepDto {
     finishedAt: iso(row.finished_at),
     round: row.round ?? 1,
     ...externalFields(row),
+    ...(row.files?.length ? { files: toFileDtos(row.files) } : {}),
   };
 }
 
@@ -106,6 +110,7 @@ function externalFields(row: StepRow): Pick<StepDto, "progress" | "question" | "
     progress?: string[];
     asking?: string;
     question?: string;
+    askingRule?: string;
     handle?: { externalRunId?: string };
     execution?: { executionId?: string };
   };
@@ -114,6 +119,7 @@ function externalFields(row: StepRow): Pick<StepDto, "progress" | "question" | "
     ...(input.progress?.length ? { progress: input.progress } : {}),
     ...(input.asking && input.question && row.status === "waiting" ? { question: { approvalId: input.asking, prompt: input.question } } : {}),
     ...(externalId ? { externalId: String(externalId) } : {}),
+    ...(input.askingRule && row.status === "waiting" ? { permission: { approvalId: input.askingRule } } : {}),
   };
 }
 
@@ -206,10 +212,11 @@ export async function loadRunDetail(q: Queryable, orgId: string, runId: string):
     ...toRunSummary(row),
     brief: row.brief,
     output: row.output,
+    ...(row.files?.length ? { files: toFileDtos(row.files) } : {}),
     steps: steps.map((s) => ({ ...toStepDto(s), ...(byStep.has(s.id) ? { children: byStep.get(s.id)! } : {}) })),
     parent,
     depth: num(row.depth),
-    ...(row.trigger_chain?.[0]?.name ? { startedBy: { kind: row.trigger_chain[0].kind === "webhook" ? ("webhook" as const) : ("schedule" as const), name: row.trigger_chain[0].name } } : {}),
+    ...(row.trigger_chain?.[0]?.name ? { startedBy: { kind: row.trigger_chain[0].kind === "webhook" ? ("webhook" as const) : row.trigger_chain[0].kind === "channel" ? ("channel" as const) : row.trigger_chain[0].kind === "event" ? ("event" as const) : ("schedule" as const), name: row.trigger_chain[0].name } } : {}),
   };
 }
 

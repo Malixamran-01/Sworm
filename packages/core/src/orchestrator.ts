@@ -45,6 +45,8 @@ import {
   type Step,
   type WorkflowDefinition,
   type WorkspaceStep,
+  fitToolArgs,
+  missingInputsText,
 } from "@conclave/contract";
 import { createHash, randomBytes } from "node:crypto";
 import { json, num, type Db, type Queryable } from "@conclave/db";
@@ -55,10 +57,13 @@ import type { Connections } from "./connections";
 import { audit } from "./connections";
 import { listActiveRuns, listRuns, loadInboxItem, loadRunDetail, loadRunSummary, toInboxDto, toStepDto, type InboxRow, type RunRow, type StepRow } from "./dto";
 import { budgetBlocked, ConclaveError, invalid, notFound, type Actor } from "./errors";
+import { fileUrl, loadFiles, saveFiles, type FileRef } from "./files";
 import { emit, type EventBus } from "./events";
 import { listItems, render } from "./render";
 import { decide, Policies, type PolicyRule } from "./policies";
 import { monthStart } from "./workspaces";
+import { withCause } from "./cause";
+import { noteWrite } from "./echoes";
 
 export interface OrchestratorOptions {
   /** Loop guard layer 3 (MESH-012): caps per root run. */
@@ -328,7 +333,7 @@ export class Orchestrator {
   /** Start a task (SRS 3.1): validate, check budget, write the run and its event in one transaction. */
   async start(
     actor: Actor,
-    input: { workspaceId: string; taskTypeId: string; brief: Record<string, string>; /** The schedule or webhook that started it, when a person did not. */ trigger?: { id: string; kind: string; name: string } },
+    input: { workspaceId: string; taskTypeId: string; brief: Record<string, string>; /** The schedule, webhook or event that started it, when a person did not. `subject` is what the event was about. */ trigger?: { id: string; kind: string; name: string; subject?: string; /** The triggers before it, when a task's own call set this one off: the first names that task as `from`. */ chain?: { from?: string; [key: string]: unknown }[] } },
   ): Promise<RunDetailDto> {
     const tt = await this.taskType(this.db, actor, input.workspaceId, input.taskTypeId);
     const errors = validateBrief(tt.input_fields, input.brief ?? {});
@@ -387,7 +392,20 @@ export class Orchestrator {
           json(tt.workflow),
           num(ws!.budget_task_usd),
           actor.userId,
-          json(input.trigger ? [{ trigger: input.trigger.id, kind: input.trigger.kind, name: input.trigger.name }] : []),
+          json(
+            input.trigger
+              ? [
+                  {
+                    trigger: input.trigger.id,
+                    kind: input.trigger.kind,
+                    name: input.trigger.name,
+                    ...(input.trigger.subject ? { subject: input.trigger.subject } : {}),
+                    ...(input.trigger.chain?.[0]?.from ? { from: input.trigger.chain[0].from } : {}),
+                  },
+                  ...(input.trigger.chain ?? []).slice(1),
+                ]
+              : [],
+          ),
         ],
       );
       await this.engine.wake(q, runId);
@@ -449,8 +467,11 @@ export class Orchestrator {
       );
       if (!approval) throw notFound("Approval");
       if (approval.decision) throw new ConclaveError(409, "Already decided", `This approval was already answered (${approval.decision}).`);
-      const [kind] = await q.query<{ kind: string }>(`select s.kind from approvals a join run_steps s on s.id = a.step_id where a.id = $1`, [approvalId]);
-      if (kind?.kind === "agent") {
+      const [kind] = await q.query<{ kind: string; rule: boolean }>(
+        `select s.kind, a.kind = 'rule' as rule from approvals a join run_steps s on s.id = a.step_id where a.id = $1`,
+        [approvalId],
+      );
+      if (kind?.kind === "agent" && !kind.rule) {
         if (input.decision === "changes") throw invalid(["Answer the question, or stop the agent."]);
         if (input.decision === "approve" && !input.note?.trim()) throw invalid(["Write an answer for the agent."]);
       }
@@ -475,7 +496,11 @@ export class Orchestrator {
   // ------------------------------------------------------------ the engine side
 
   /** Engine handler: move a run forward as far as it can go right now. */
-  advance = async (runId: string, signals: Signal[], heartbeat: () => Promise<void>): Promise<AdvanceOutcome> => {
+  advance = (runId: string, signals: Signal[], heartbeat: () => Promise<void>): Promise<AdvanceOutcome> =>
+    // Calls made while this run moves carry it, so one that comes back as an event can be traced to it.
+    withCause(runId, () => this.advanceRun(runId, signals, heartbeat));
+
+  private advanceRun = async (runId: string, signals: Signal[], heartbeat: () => Promise<void>): Promise<AdvanceOutcome> => {
     if (signals.length > 0) await this.applySignals(runId, signals);
 
     for (let round = 0; round < 100; round++) {
@@ -615,7 +640,8 @@ export class Orchestrator {
       switch (row.status) {
         case "waiting":
           done = false;
-          if (step.kind === "workspace") {
+          if ((row.input as { askingRule?: string } | null)?.askingRule) waiting = true;
+          else if (step.kind === "workspace") {
             const due = new Date(new Date(row.started_at ?? row.created_at).getTime() + step.timeoutMs);
             if (!callDeadline || due < callDeadline) callDeadline = due;
           } else if (isExternal(step)) {
@@ -687,6 +713,7 @@ export class Orchestrator {
         continue;
       }
       if (signal.name !== "approval") continue;
+      if (await this.answerRule(runId, signal.payload as { approvalId: string; decision: Decision; note: string })) continue;
       if (await this.answerAgent(runId, signal.payload as { approvalId: string; decision: Decision; note: string })) continue;
       const { approvalId, decision, note } = signal.payload as { approvalId: string; decision: Decision; note: string };
       await this.db.tx(async (q) => {
@@ -839,9 +866,15 @@ export class Orchestrator {
     });
   }
 
-  private stepOutputs(rows: StepRow[]): Record<string, { output: string }> {
-    const outputs: Record<string, { output: string }> = {};
-    for (const [key, row] of this.current(rows)) if (READABLE.has(row.status)) outputs[key] = { output: (row.status === "failed" ? row.error : row.output) ?? "" };
+  private stepOutputs(rows: StepRow[]): Record<string, { output: string; files?: string }> {
+    const outputs: Record<string, { output: string; files?: string }> = {};
+    for (const [key, row] of this.current(rows)) {
+      if (!READABLE.has(row.status)) continue;
+      outputs[key] = {
+        output: (row.status === "failed" ? row.error : row.output) ?? "",
+        ...(row.files?.length ? { files: row.files.map((f) => `${this.opts.publicUrl}${fileUrl(f.id)}`).join("\n") } : {}),
+      };
+    }
     return outputs;
   }
 
@@ -895,11 +928,26 @@ export class Orchestrator {
         if (!pending) await this.insertStep(q, run, step, attempt, { status: "pending", id: stepId });
         await this.failStep(q, run, step, stepId, attempt, message, code);
       });
+    if (gate?.ask) return void (await this.askRule(state, step, pending, attempt, stepId, gate.message));
     if (gate) return void (await failEarly(gate.message, gate.code));
 
     const { instance, row: conn } = await this.connections.instance(actor, role!.connection_id!);
     const model = instance.ports.model!;
-    const pricing = pricingFor(await this.connections.runtime.models(conn.id, instance).catch(() => []), role!.model!);
+    const listed = await this.connections.runtime.models(conn.id, instance).catch(() => []);
+    const pricing = pricingFor(listed, role!.model!);
+    // Image, video and sound steps need a model that makes them; say so before anything is spent.
+    const media = step.kind === "role" && (step.output === "image" || step.output === "video" || step.output === "audio") ? step.output : null;
+    if (media) {
+      const info = listed.find((m) => m.id === role!.model);
+      // A listed model that names nothing it makes writes text only; an unlisted one is given the benefit of the doubt.
+      if (!model.generateMedia || (info && !(info.makes ?? ["text"]).includes(media))) {
+        const noun = media === "audio" ? "sound" : media;
+        return void (await failEarly(
+          `${conn.name} · ${role!.model} can't make ${noun === "sound" ? "sounds" : `${noun}s`}. In the "${role!.name}" role, choose a model that can, such as an OpenAI key's gpt-image models.`,
+          "invalid_request",
+        ));
+      }
+    }
     const outputs = this.stepOutputs(state.rows);
     const arriving = this.graph(state).inputs(step);
     let prompt =
@@ -920,9 +968,12 @@ export class Orchestrator {
     const repeated = await this.repeated(run, conn.id, { prompt, model: role!.model });
     if (repeated) return void (await failEarly(repeated, "loop_detected"));
     const system = role!.instructions || undefined;
+    const flat = listed.find((m) => m.id === role!.model)?.mediaPricing;
+    const mediaShape = step.kind === "role" ? step.media : undefined;
+    const flatUsd = !media || !flat ? undefined : media === "video" ? (flat.perSecondUsd ?? 0) * (mediaShape?.seconds ?? 8) : media === "image" ? flat.perImageUsd : flat.perMCharsUsd !== undefined ? (flat.perMCharsUsd * prompt.length) / 1e6 : undefined;
     const reserveUsd =
       (await historicalP90(this.db, run.task_type_id, step.key)) ??
-      (step.pricePerCallUsd ?? upperBound(pricing, prompt.length + (system?.length ?? 0), step.maxTokens));
+      (step.pricePerCallUsd ?? flatUsd ?? upperBound(pricing, prompt.length + (system?.length ?? 0), media ? 8_000 : step.maxTokens));
     const nodeLabel = `${role!.name} · ${conn.name} · ${role!.model}`;
     const idempotencyKey = `${run.id}:${step.key}:${attempt}`;
 
@@ -957,14 +1008,59 @@ export class Orchestrator {
     const topicsForRun = this.runTopics(run);
 
     try {
-      const result = await model.generate(
+      const callCtx = {
+        call: {
+          callId: stepId,
+          runId: run.id,
+          parentCallId: run.parent_step_id,
+          depth: run.depth,
+          nodeId: conn.id,
+          input: { text: prompt },
+          budget: { usd: reserveUsd },
+          permissions: [`call:node:${conn.id}`],
+          trace: { traceparent: traceparent(run.root_run_id, stepId) },
+          idempotencyKey,
+        },
+        signal: controller.signal,
+        emit: () => {},
+      };
+      // Images arriving from the steps before are handed over to work from (an image to edit, a reference).
+      const made: { files: FileRef[] } = { files: [] };
+      const mediaResult = media
+        ? await model.generateMedia!(
+            {
+              model: role!.model!,
+              kind: media,
+              prompt,
+              ...(system ? { system } : {}),
+              inputs: await loadFiles(
+                this.db,
+                arriving.flatMap((i) => (this.current(state.rows).get(i.key)?.files ?? []).filter((f) => f.kind === "image").map((f) => f.id)),
+              ),
+              ...(mediaShape?.size ? { size: mediaShape.size } : {}),
+              ...(mediaShape?.quality ? { quality: mediaShape.quality } : {}),
+              ...(mediaShape?.seconds ? { seconds: mediaShape.seconds } : {}),
+              ...(mediaShape?.voice ? { voice: mediaShape.voice } : {}),
+            },
+            callCtx,
+          )
+        : null;
+      if (mediaResult && mediaResult.files.length === 0) throw new NodeCallError("internal", `The model answered without making ${media === "image" ? "an image" : media === "video" ? "a video" : "a sound"}.`, true);
+      const result = mediaResult
+        ? {
+            text: mediaResult.text?.trim() || `Made ${mediaResult.files.length === 1 ? `one ${media === "audio" ? "sound" : media}` : `${mediaResult.files.length} ${media === "audio" ? "sounds" : `${media}s`}`}.`,
+            model: mediaResult.model,
+            usage: mediaResult.usage,
+            usageSource: mediaResult.usageSource,
+          }
+        : await model.generate(
         {
           model: role!.model!,
           ...(system ? { system } : {}),
           messages: [{ role: "user", content: prompt }],
           maxTokens: step.maxTokens,
           ...(role!.effort ? { effort: role!.effort as Effort } : {}),
-          responseFormat: step.kind === "classify" ? "text" : step.output,
+          responseFormat: step.kind === "role" && step.output === "json" ? "json" : "text",
         },
         {
           call: {
@@ -990,12 +1086,18 @@ export class Orchestrator {
       );
       if (step.kind === "role" && step.output === "json") JSON.parse(result.text);
       const category = step.kind === "classify" ? pickCategory(step, result.text) : null;
-      const cost = step.pricePerCallUsd ?? costOf(pricing, result.usage);
+      const cost = step.pricePerCallUsd ?? mediaResult?.costUsd ?? costOf(pricing, result.usage);
       // Conclave made this call itself, so the tokens are metered unless the module had to estimate them.
-      const costSource = step.pricePerCallUsd !== undefined || result.usageSource === "estimated" ? "estimated" : "metered";
+      // A flat media price comes from a price list, not from metered tokens.
+      const costSource =
+        step.pricePerCallUsd !== undefined || result.usageSource === "estimated" || mediaResult?.costUsd !== undefined ? "estimated" : "metered";
       await this.db.tx(async (q) => {
         const [live] = await q.query<{ status: string }>(`select status from runs where id = $1 for update`, [run.id]);
         if (live?.status === "cancelled") return;
+        if (mediaResult) {
+          made.files = await saveFiles(q, { orgId: run.org_id, workspaceId: run.workspace_id, runId: run.id, stepId, stepKey: step.key }, mediaResult.files);
+          await q.query(`update run_steps set files = $2::jsonb where id = $1`, [stepId, json(made.files)]);
+        }
         await this.updateStep(
           q,
           run,
@@ -1090,6 +1192,7 @@ export class Orchestrator {
         if (!pending) await this.insertStep(q, run, step, attempt, { status: "pending", id: stepId });
         await this.failStep(q, run, step, stepId, attempt, message, code);
       });
+    if (gate?.ask) return void (await this.askRule(state, step, pending, attempt, stepId, gate.message));
     if (gate) return void (await failEarly(gate.message, gate.code));
 
     const { instance, row: conn } = await this.connections.instance(actor, role!.connection_id!);
@@ -1114,10 +1217,18 @@ export class Orchestrator {
         await this.emitRun(q, run.id);
       }));
     }
-    const props = (info?.inputSchema?.properties ?? {}) as Record<string, { type?: string }>;
-    const required = ((info?.inputSchema?.required ?? []) as string[]).filter((k) => props[k]?.type === "string");
-    const values = Object.values(args);
-    if (info && Object.keys(args).some((k) => !(k in props)) && required.length === 1 && values.length === 1) args = { [required[0]!]: values[0] };
+    // Fit the arguments to the tool's own inputs (query → question, say). A required input that is still
+    // missing fails the step now, saying what to add, instead of a call the tool would refuse.
+    if (info && !lookup) {
+      const fitted = fitToolArgs(args, info.inputSchema);
+      if (fitted.missing.length) {
+        return void (await failEarly(
+          `${missingInputsText(`${conn.name}'s ${toolName}`, fitted.missing)} Open the workflow, select ${labelOf(step)} and fill ${fitted.missing.length === 1 ? "it" : "them"} in, or give ${role!.name} a tool that fits.`,
+          "invalid_request",
+        ));
+      }
+      args = fitted.args;
+    }
 
     const stepInput = lookup ? { lookup: toolName, args } : { tool: toolName, args };
     const repeated = await this.repeated(run, conn.id, stepInput);
@@ -1180,6 +1291,8 @@ export class Orchestrator {
         text = formatPassages((found.passages ?? []).slice(0, step.limit));
         reported = found.usage;
       } else {
+        // A write is noted first: its echo can come back before the call returns.
+        if (info?.sensitive) await noteWrite(this.db, { orgId: run.org_id, runId: run.id, stepId, target: `${conn.name} · ${toolName}`, payload: args }).catch(() => {});
         const result = await tools!.call(toolName, args, callCtx);
         const data = result.data as { text?: string } | string | null;
         text = typeof data === "string" ? data : typeof data?.text === "string" && data.text ? data.text : JSON.stringify(data ?? null);
@@ -1301,8 +1414,8 @@ export class Orchestrator {
     const stepId = newId();
     const kind = lookup ? "lookup" : "tool";
     const [asker] = await this.db.query<{ name: string }>(`select name from roles where workspace_id = $1 and key = $2`, [run.workspace_id, "role" in agentStep ? agentStep.role : ""]);
-    const [conn] = await this.db.query<{ name: string; module_id: string; disabled_at: Date | null; config: Record<string, unknown> }>(
-      `select name, module_id, disabled_at, config from connections where id = $1`,
+    const [conn] = await this.db.query<{ name: string; module_id: string; disabled_at: Date | null; config: Record<string, unknown>; personal_user_id: string | null }>(
+      `select name, module_id, disabled_at, config, personal_user_id from connections where id = $1`,
       [role.connection_id],
     );
     const nodeLabel = `${role.name} · ${conn?.name ?? "connection"} · ${node === "*" ? "all sources" : node} (asked by ${asker?.name ?? agentRow.step_key})`;
@@ -1342,6 +1455,9 @@ export class Orchestrator {
     };
 
     if (!conn || conn.disabled_at) throw await refuse(409, "Not available", `${conn?.name ?? "The connection"} is turned off.`, "unavailable");
+    if (conn.personal_user_id && conn.personal_user_id !== run.created_by) {
+      throw await refuse(403, "Not allowed", `${conn.name} runs on its owner's own plan, so it only does tasks they start.`, "forbidden");
+    }
     const [counts] = await this.db.query<{ total: string }>(`select coalesce(sum(call_count), 0) as total from runs where root_run_id = $1`, [run.root_run_id]);
     if (num(counts?.total) >= this.opts.maxCallsPerRun) {
       throw await refuse(429, "Call cap reached", `Stopped: this task reached its cap of ${this.opts.maxCallsPerRun} node calls.`, "loop_detected");
@@ -1399,6 +1515,7 @@ export class Orchestrator {
         reported = found.usage;
       } else {
         if (!instance.ports.tool) throw new NodeCallError("invalid_request", `${conn.name} does not provide tools.`, false);
+        if (sensitive) await noteWrite(this.db, { orgId: run.org_id, runId: run.id, stepId, target: `${conn.name} · ${node}`, payload: args }).catch(() => {});
         const result = await instance.ports.tool.call(node, args, ctx);
         const data = result.data as { text?: string } | string | null;
         text = typeof data === "string" ? data : typeof data?.text === "string" && data.text ? data.text : JSON.stringify(data ?? null);
@@ -1436,12 +1553,50 @@ export class Orchestrator {
    * Everything that can stop a call before money is held: the setup, the
    * caps, and the rules about what this task may use (SRS 4.12).
    */
-  private async gate(state: LoadedRun, step: CallStep, role: RoleRow | undefined): Promise<{ message: string; code: string | null } | null> {
+  private async gate(state: LoadedRun, step: CallStep, role: RoleRow | undefined): Promise<{ message: string; code: string | null; ask?: boolean } | null> {
     const setup = await this.checkSetup(state.run, step, role);
     if (setup) return { message: setup, code: null };
     const decision = await this.policyFor(state, step, role!);
     this.decisions.set(`${state.run.id}:${step.key}`, decision);
-    return decision.allowed ? null : { message: decision.reason, code: "forbidden" };
+    if (decision.allowed) return null;
+    return { message: decision.reason, code: "forbidden", ask: decision.effect === "ask" };
+  }
+
+  /**
+   * An "Ask first" rule: the step waits, and whoever can approve in this
+   * workspace is asked in the inbox. Allowing it runs the step; rejecting it
+   * fails the step, which an On failure connector can catch. Nothing is held
+   * or spent while it waits.
+   */
+  private async askRule(state: LoadedRun, step: CallStep, pending: StepRow | undefined, attempt: number, stepId: string, reason: string): Promise<void> {
+    const { run } = state;
+    const body = `${reason} Allow it to carry on with this task, or reject it to stop this step.`;
+    await this.db.tx(async (q) => {
+      const approvalId = newId();
+      if (pending) await this.updateStep(q, run, pending.id, `status = 'waiting', started_at = now(), output = $2`, [body]);
+      else await this.insertStep(q, run, step, attempt, { status: "waiting", id: stepId, output: body, started: true });
+      await q.query(`update run_steps set input = coalesce(input, '{}'::jsonb) || $2::jsonb where id = $1`, [stepId, json({ askingRule: approvalId })]);
+      await q.query(`insert into approvals (id, org_id, run_id, step_id, title, body, kind) values ($1, $2, $3, $4, $5, $6, 'rule')`, [
+        approvalId,
+        run.org_id,
+        run.id,
+        stepId,
+        `Allow ${labelOf(step)}?`,
+        body,
+      ]);
+      await this.notify(q, run, {
+        kind: "approval",
+        title: `Allow ${labelOf(step)}: ${run.title}`,
+        body,
+        path: await this.path(q, run, labelOf(step)),
+        action: "approve",
+        approvalId,
+        urgent: false,
+      });
+      await q.query(`update runs set status = 'waiting', started_at = coalesce(started_at, now()) where id = $1`, [run.id]);
+      await this.emitRun(q, run.id);
+      await this.touchParent(q, run);
+    });
   }
 
   /**
@@ -1472,7 +1627,18 @@ export class Orchestrator {
       tool,
       sensitive,
       approvedBefore: this.approvedBefore(state, step.key),
+      allowedHere: await this.allowedHere(run.id, step.key),
     });
+  }
+
+  /** True when a person allowed this step when an "Ask first" rule paused it, in this task. */
+  private async allowedHere(runId: string, key: string): Promise<boolean> {
+    const rows = await this.db.query(
+      `select 1 from approvals a join run_steps s on s.id = a.step_id
+        where a.run_id = $1 and s.step_key = $2 and a.kind = 'rule' and a.decision = 'approve' limit 1`,
+      [runId, key],
+    );
+    return rows.length > 0;
   }
 
   /** True when a person approved a step that leads to this one, in this task. */
@@ -1513,12 +1679,17 @@ export class Orchestrator {
   private async checkSetup(run: RunRow, step: CallStep, role: RoleRow | undefined): Promise<string | null> {
     if (!role) return `The workflow calls role "${step.role}", which this workspace does not have.`;
     if (!role.connection_id || !role.model) return `${role.name} has no node. Choose a connection and ${PICK[portForStep(step) ?? "model@1"]} in Team.`;
-    const [conn] = await this.db.query<{ disabled_at: Date | null; module_id: string; name: string }>(
-      `select disabled_at, module_id, name from connections where id = $1`,
+    const [conn] = await this.db.query<{ disabled_at: Date | null; module_id: string; name: string; personal_user_id: string | null; owner: string | null }>(
+      `select c.disabled_at, c.module_id, c.name, c.personal_user_id, (select u.name from users u where u.id = c.personal_user_id) as owner
+         from connections c where c.id = $1`,
       [role.connection_id],
     );
     if (!conn) return `${role.name}'s connection was deleted.`;
     if (conn.disabled_at) return `${conn.name} is turned off by its kill switch.`;
+    // A plan is one person's: never used for work someone else started, so it is never shared across a team.
+    if (conn.personal_user_id && conn.personal_user_id !== run.created_by) {
+      return `${conn.name} runs on ${conn.owner ?? "its owner"}'s own plan, so it only does tasks they start. Start this task as them, or give ${role.name} another connection.`;
+    }
     // Loop guard layer 3 (MESH-012): caps per root run.
     const [counts] = await this.db.query<{ total: string; node: string }>(
       `select (select coalesce(sum(call_count), 0) from runs where root_run_id = $1) as total,
@@ -1579,7 +1750,8 @@ export class Orchestrator {
     await this.db.tx(async (q) => {
       const [live] = await q.query<{ status: string }>(`select status from runs where id = $1 for update`, [run.id]);
       if (!live || TERMINAL.has(live.status)) return;
-      await q.query(`update runs set status = $2, output = $3, error = $4, finished_at = now() where id = $1`, [run.id, status, output, error]);
+      const files = outputOverride === undefined && outputKey ? (current.get(outputKey)?.files ?? null) : null;
+      await q.query(`update runs set status = $2, output = $3, error = $4, files = $5::jsonb, finished_at = now() where id = $1`, [run.id, status, output, error, files?.length ? json(files) : null]);
       // A Stop step can end a task while other branches are still going: stop them too.
       const open = await q.query<StepRow>(
         `update run_steps set status = 'cancelled', finished_at = now() where run_id = $1 and status in ('pending', 'running', 'waiting') returning *`,
@@ -1645,6 +1817,7 @@ export class Orchestrator {
         if (!pending) await this.insertStep(q, run, step, attempt, { status: "pending", id: stepId });
         await this.failStep(q, run, step, stepId, attempt, message, code);
       });
+    if (gate?.ask) return void (await this.askRule(state, step, pending, attempt, stepId, gate.message));
     if (gate) return void (await failEarly(gate.message, gate.code));
 
     let docked: Awaited<ReturnType<Connections["instance"]>>;
@@ -1729,6 +1902,7 @@ export class Orchestrator {
         await this.db.query(`insert into external_callbacks (token_hash, org_id, run_id, step_id) values ($1, $2, $3, $4)`, [hashToken(token), run.org_id, run.id, stepId]);
         callbackUrl = `${this.opts.publicUrl}/v1/hooks/runs/${token}`;
       }
+      await noteWrite(this.db, { orgId: run.org_id, runId: run.id, stepId, target: `${conn.name} · ${pick}`, payload: info.data ?? {} }).catch(() => {});
       const { execution, status } = await flow!.trigger(pick, { data: info.data ?? {} }, { ...ctx, ...(callbackUrl ? { callbackUrl } : {}) });
       const waiting = await toWaiting({
         execution,
@@ -2022,6 +2196,29 @@ export class Orchestrator {
   }
 
   /** A person answered an agent's question, or stopped the agent. Returns false when the approval is not an agent's question. */
+  /** A person answered an "Ask first" rule: allowed, the step runs again from the start; otherwise it fails. */
+  private async answerRule(runId: string, answer: { approvalId: string; decision: Decision; note: string }): Promise<boolean> {
+    const [approval] = await this.db.query<{ kind: string; step_id: string }>(`select kind, step_id from approvals where id = $1 and run_id = $2`, [answer.approvalId, runId]);
+    if (approval?.kind !== "rule") return false;
+    await this.db.tx(async (q) => {
+      const [run] = await q.query<RunRow>(`select * from runs where id = $1 for update`, [runId]);
+      if (!run || TERMINAL.has(run.status)) return;
+      const [row] = await q.query<StepRow>(`select * from run_steps where id = $1`, [approval.step_id]);
+      if (!row || row.status !== "waiting") return;
+      const step = run.workflow.steps.find((s) => s.key === row.step_key);
+      if (answer.decision === "approve") {
+        await this.updateStep(q, run, row.id, `status = 'pending', output = null, input = input - 'askingRule'`, []);
+      } else if (step) {
+        const why = answer.note ? `Not allowed by a person: ${answer.note}` : "Not allowed: a person rejected it when the task asked.";
+        await this.failStep(q, run, step, row.id, row.attempt, why, "refused");
+      }
+      await q.query(`update runs set status = 'running' where id = $1 and status = 'waiting'`, [runId]);
+      await this.emitRun(q, runId);
+      await this.touchParent(q, run);
+    });
+    return true;
+  }
+
   private async answerAgent(runId: string, answer: { approvalId: string; decision: Decision; note: string }): Promise<boolean> {
     const [row] = await this.db.query<StepRow>(`select s.* from approvals a join run_steps s on s.id = a.step_id where a.id = $1 and s.run_id = $2`, [answer.approvalId, runId]);
     if (!row || row.kind !== "agent") return false;
@@ -2442,6 +2639,16 @@ export class Orchestrator {
       const output = row.output ?? "";
       if (step.loop.until && testCondition(step.loop.until, output)) continue;
       const round = run.loops?.[step.key]?.round ?? 1;
+      // No progress: a round that ended exactly where the last one did will not do better next time.
+      // Only an exact repeat counts: a checker's "6/10, improve the intro" can read alike while the work improves.
+      const previous = run.loops?.[step.key]?.previous;
+      const flat = (t: string) => t.replace(/\s+/g, " ").trim();
+      const stalled = round > 1 && typeof previous === "string" && flat(previous).length > 0 && flat(previous) === flat(output);
+      if (stalled && step.loop.onMax === "fail") {
+        await this.finishRun(state, "failed", `${labelOf(step)} gave the same result in round ${round} as in round ${round - 1}, and its rules never held. Stopped instead of looping on without progress.`);
+        return true;
+      }
+      if (stalled) continue;
       if (round >= step.loop.max) {
         if (step.loop.onMax === "fail") {
           await this.finishRun(state, "failed", `${labelOf(step)} looped ${step.loop.max} time${step.loop.max === 1 ? "" : "s"} and its rules never held.`);

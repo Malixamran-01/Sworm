@@ -197,8 +197,23 @@ Every outside system is a module. To add one, write a `defineModule({ manifest, 
   - **On a server** it needs an API key, kept as the connection's secret and given only to that process, and the admin must allow the tool with `CONCLAVE_CLI_AGENTS`. It never signs in for anyone and never uses a saved subscription sign-in: Anthropic's terms do not allow a product to route requests through its users' plan credentials, and OpenAI recommends API keys for automation.
   - **On a person's own computer**, through the Local Bridge (`conclave-bridge target add claude --stdio "npx tsx modules/cli-agent/src/serve.ts"`), it runs the tool as that person installed and signed in to it. Conclave never sees the sign-in. Whether a plan allows a given use is between the person and the vendor.
   - These are agents that plan and use their own tools, not model endpoints; use them in Agent steps.
+- **Your own plan, no API key:** each person can use their own subscription for the tasks they start. These connections belong to one person: tasks anyone else starts are refused on them, and only that person can sign them in, so one plan is never shared across a team.
+  - **ChatGPT (your plan):** OpenAI's Sign in with ChatGPT for open-source, locally hosted apps. You sign in in a browser window; OpenAI issues this instance its own client and tokens (kept encrypted, renewed before they run out), and requests go to the Responses API on your plan's own limits. OpenAI sends the sign-in back to `http://127.0.0.1:<port>`, so it works only when Conclave runs on your own computer; on a shared server, use an API key.
+  - **Claude Code, Codex and GitHub Copilot (your plan):** the official tool on your own computer, signed in by you, reached through the Local Bridge. Run `conclave-bridge plan add claude` (or `codex`, `copilot`): it checks the tool is installed and, where the tool can say, signed in, then adds it as a target. The sign-in never leaves your computer.
+  - **When Conclave is hosted** (in your cloud, not on the person's computer) this works the same way: the bridge connects out from their computer, so nothing there needs to be reachable. Each server offers the bridge as one package at `/v1/bridge/conclave-bridge.tgz` (built into the Docker image; `npm run build:bridge` otherwise), and the connect window shows the commands with the server's address filled in:
+    ```bash
+    npm install -g https://conclave.example.com/v1/bridge/conclave-bridge.tgz
+    conclave-bridge pair https://conclave.example.com
+    conclave-bridge plan add claude
+    conclave-bridge run
+    ```
+    The computer must be on with the bridge running while a task uses the plan; for work that runs unattended, use an API-key connection.
+  - **Not offered:** using a subscription sign-in on a server, or reading another app's saved sign-in. Anthropic does not allow products to offer Claude.ai sign-in or route requests through users' plan credentials; Google does not allow other software to use Gemini CLI's sign-in; Cursor's command-line agent needs an API key for headless use.
 - **Ollama:** local models with one field (the address). No key, no cost per call: a good fit for routing, sorting and first drafts, with a paid model only where it matters.
-- **Triggers:** in a workspace's Settings, a task can start on a schedule (every so often, or at a time of day on chosen weekdays, in a time zone) or when another system calls a webhook address.
+- **Triggers:** in a workspace's Settings, a task can start on a schedule (every so often, or at a time of day on chosen weekdays, in a time zone), when another system calls the trigger's own address, or when something happens in a connected app.
+- **Event triggers:** GitHub (issues, comments, pull requests, reviews, pushes, releases, workflow runs), RSS, Atom and JSON feeds, and any service that signs webhooks the Standard Webhooks way (OpenAI, Anthropic, Supabase, Resend, Clerk, Svix) start tasks through the trigger port. Every event is kept before anything is decided, keyed on the sender's own id, so a retry never starts a second task and the sender never waits on a workflow. A trigger listens for kinds of event (`issues.*` works), passes only events whose fields meet its conditions, and fills the brief from `{{event.data.field}}`. Conclave's own actions never start tasks, bots only when allowed, and "one task at a time for each thing" stops a second task for the same issue. Past the hourly limit, events are held, not lost. Each trigger has a log of what every event did, a dry run on the latest event or a sample, and a button to start a task from any kept event. Webhook triggers work the same way: a `webhook-id` or `Idempotency-Key` header makes retries harmless.
+- **Loop guards:** inside a task, sub-tasks nest at most 5 deep and 100 in all, a task makes at most 200 calls (10 per node), a node asked the same thing 3 times is stopped, and a loop whose round ends exactly where the last one did stops early. Between tasks, a request a task sends to Conclave's own address carries a signed header naming the task, so a trigger it reaches never restarts the task that called it and a chain of triggers stops at 3. Events almost the same as two that started tasks in the last hour are held (ids, times and numbers aside, plus a SimHash for text that changed by a word or two). A workspace holds new automatic starts after 30 in 10 minutes, or once an hour's spend passes a quarter of its monthly budget. Schedules skip a slot while their last task is still at work. Since most apps drop that header, Conclave also keeps a day's journal of the text tasks write outside (write tools, outside workflows, chat messages), and an event that repeats a task's own words within the hour counts as that task's echo. Chats start at most 30 tasks an hour and ignore the same request again within 10 minutes; bots never start work, and email ignores auto-replies, bounces and lists and marks its own mail `Auto-Submitted`. Claude Code agents stop at 30 turns unless the connection says otherwise. The editor warns when workflows call each other or repeats could pass the sub-task cap. Held events wait in the trigger's log, and the trigger shows why in amber.
+- **Channels:** a Slack channel, a Telegram chat or an email list linked to a workspace in its Settings. Results, approvals (with Approve and Reject buttons) and problems go out to it; a message there starts the channel's workflow and the answer comes back in the same thread; a reply to an approval asks for changes. People link their chat account with a one-time code (`link 123456`), so what they do there counts as them, with their permissions; email senders are matched to members by address, and replies carry an unguessable key. Telegram can poll, so it works without a public address; Slack and inbound email need `CONCLAVE_PUBLIC_URL` to be reachable from the internet.
   - The brief is filled from templates: `{{payload.field}}` from the webhook's JSON, `{{date}}` and `{{time}}` from when it fired.
   - A trigger's task runs as the person who made it, with their permissions, budgets and rules, and shows where it came from. If that person can no longer run tasks there, it starts nothing and says why.
   - A webhook's address is shown once and kept as a hash. One that starts 60 tasks in an hour is stopped, in case something calls it in a loop.
@@ -216,7 +231,7 @@ Every outside system is a module. To add one, write a `defineModule({ manifest, 
 - **Rules (what tasks may use):** in a workspace's Settings, each connection its roles use, and each tool, is set to Allow, Ask first or Never. Owners can set the same for every workspace on the connection's card.
   - Checked before a step runs and before any money is held. A refusal fails the step with the reason, and the trace shows what the rules said.
   - The strictest rule wins: the organisation's, then every workspace above the task in its nest, then the task's own workspace. Handing work down never gives it more.
-  - "Ask first" is met by an approval step earlier in the same task.
+  - "Ask first" pauses the step and asks in the inbox (Allow and continue, or Don't allow, which fails the step). Nothing is held or spent while it waits. An approved Approval step earlier in the same task counts as asked.
   - A tool that can change things outside Conclave (anything an MCP server does not mark read-only) needs a person first until someone allows that tool by name.
 - **Loop guards:** a node that already answered exactly the same input three times in one task tree is not asked again, and a workflow that would start a task above it again with the same brief is stopped. Both fail with `loop_detected`.
 - **n8n:** connect your n8n with an API key. Its published workflows that have a Webhook node are listed; a run is followed without a callback, its last node's output and its error come back, and cancelling the task stops the execution.
@@ -237,6 +252,7 @@ Every outside system is a module. To add one, write a `defineModule({ manifest, 
 - **Installed modules:** modules load from a folder at start, with no change to Conclave. A broken one is skipped with the reason in the log. The connection form shows what any module may reach and which secrets it reads.
 - **Tasks:** brief validation and pre-run estimates. Workflows are DAGs with role, tool and approval steps, optional steps, parallel steps, retries with backoff, timeouts and crash recovery.
 - **Approvals:** approve, reject, or request changes; only the affected steps re-run.
+- **Images, video and sound:** model steps can make an image, a video or a sound (an OpenAI key for gpt-image, sora and speech; a ChatGPT plan used from here is text only, by OpenAI's rule). Files are stored with the task, served at `/v1/files/:id` to people who can see it, and passed on as `{{steps.<key>.files}}`.
 - **Budgets and guards:** reservations per task, month and connection, a usage ledger with cost-source labels, and per-run and per-node call caps.
 - **Inbox and live updates:** the inbox, a transactional outbox with live updates over WebSocket, and idempotency keys.
 - **Notifications:** desktop notifications, web push and a daily or weekly email digest. Each person can set quiet hours, and each workspace can be set to all items, important items only, or inbox only. Quiet hours hold ordinary items until they end, but an approval step marked `urgent` (a safety check) still goes through.
@@ -245,8 +261,11 @@ Every outside system is a module. To add one, write a `defineModule({ manifest, 
 
 **Still to do in Phase 1:**
 - a manual WCAG 2.2 AA audit before GA (UX-001's second half)
+- last, before release, for the bridge on people's own computers:
+  - **publish the bridge to npm** under a package name we own, so anyone can run `npx conclave-bridge pair <server>` without installing from their server first. Servers keep offering their own copy at `/v1/bridge/conclave-bridge.tgz`;
+  - **a tray app for the bridge:** pairs with one click, starts with the computer, keeps the bridge running in the system tray and shows whether it is connected, so nobody has to keep a terminal open. It is the first part of the desktop app below.
 
-**Later phases, in order:**
+**Later phases, in order** (plans and notes for all of them: [docs/after-mvp.md](docs/after-mvp.md)):
 - the rest of the Local Bridge's protections, with the desktop app:
   - keychain keys;
   - OS sandboxing of targets;
@@ -254,7 +273,8 @@ Every outside system is a module. To add one, write a `defineModule({ manifest, 
   - rate limits.
 - fuzzy loop guards (near-identical inputs) and chains of triggers
 - Hermes and OpenClaw modules
-- triggers as modules (other systems' events), beyond schedules and webhooks
-- media and channels
+- more event sources (Linear, Jira, Gmail, Stripe, Sentry) and the rest of the event trigger plan
+- files from agents on the Local Bridge: the agent works in its own folder, files it leaves there come back as the step's files, and earlier steps' files go in (video editing with ffmpeg, for example)
+- more channels, each one module on the channel port: Discord, Microsoft Teams, WhatsApp, Google Chat, Mattermost, Matrix, SMS, and a generic webhook channel; others on demand
 - the marketplace
 - the Standard and Scale profiles

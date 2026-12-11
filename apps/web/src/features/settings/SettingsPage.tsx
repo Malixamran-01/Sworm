@@ -7,9 +7,20 @@ import { DevicesSection } from "./DevicesSection";
 import { SsoSection } from "./SsoSection";
 import { ago } from "../../lib/format";
 import { initials } from "../../lib/palette";
-import { Button, Card, cx, ErrorNote, Field, Input, PageHeader, Pill, Select } from "../../ui";
+import {
+  Button,
+  Card,
+  cx,
+  ErrorNote,
+  Field,
+  Input,
+  PageHeader,
+  Pill,
+  Select,
+} from "../../ui";
 import { NotificationsSection } from "./NotificationsSection";
 import { SecuritySection } from "./SecuritySection";
+import { useKept } from "../../lib/kept";
 
 const ROLE_HELP: Record<RoleName, string> = {
   owner: "Everything, including members and the organisation",
@@ -28,7 +39,14 @@ const SCOPES: { value: PermissionName; label: string }[] = [
   { value: "member:manage", label: "Manage members" },
 ];
 
-type Tab = "account" | "security" | "notifications" | "members" | "tokens" | "devices" | "sso";
+type Tab =
+  | "account"
+  | "security"
+  | "notifications"
+  | "members"
+  | "tokens"
+  | "devices"
+  | "sso";
 
 function AccountSection() {
   const me = useMe();
@@ -37,10 +55,23 @@ function AccountSection() {
   const [pw, setPw] = useState({ current: "", next: "" });
   const [orgName, setOrgName] = useState("");
   const refresh = () => qc.invalidateQueries();
-  const saveName = useMutation({ mutationFn: () => api.updateMe({ name }), onSuccess: refresh });
-  const changePw = useMutation({ mutationFn: () => api.changePassword(pw), onSuccess: () => setPw({ current: "", next: "" }) });
-  const switchOrg = useMutation({ mutationFn: (id: string) => api.switchOrg(id), onSuccess: (next) => replaceSession(qc, next) });
-  const createOrg = useMutation({ mutationFn: () => api.createOrg(orgName), onSuccess: () => qc.invalidateQueries({ queryKey: authKey }).then(() => setOrgName("")) });
+  const saveName = useMutation({
+    mutationFn: () => api.updateMe({ name }),
+    onSuccess: refresh,
+  });
+  const changePw = useMutation({
+    mutationFn: () => api.changePassword(pw),
+    onSuccess: () => setPw({ current: "", next: "" }),
+  });
+  const switchOrg = useMutation({
+    mutationFn: (id: string) => api.switchOrg(id),
+    onSuccess: (next) => replaceSession(qc, next),
+  });
+  const createOrg = useMutation({
+    mutationFn: () => api.createOrg(orgName),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: authKey }).then(() => setOrgName("")),
+  });
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -54,20 +85,38 @@ function AccountSection() {
           }}
         >
           <Field label="Name" htmlFor="me-name">
-            <Input id="me-name" value={name} onChange={(e) => setName(e.target.value)} required />
+            <Input
+              id="me-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
           </Field>
           <Field label="Email" htmlFor="me-email">
-            <Input id="me-email" value={me.user.email} readOnly className="bg-sunken text-muted" />
+            <Input
+              id="me-email"
+              value={me.user.email}
+              readOnly
+              className="bg-sunken text-muted"
+            />
           </Field>
           <ErrorNote error={saveName.error} />
-          <Button type="submit" variant="primary" size="sm" className="self-start" disabled={name === me.user.name || saveName.isPending}>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            className="self-start"
+            disabled={name === me.user.name || saveName.isPending}
+          >
             Save
           </Button>
         </form>
       </Card>
 
       <Card as="section" className="flex flex-col gap-4 p-5">
-        <h2 className="m-0 text-[15px] font-semibold">{me.user.hasPassword ? "Change password" : "Set a password"}</h2>
+        <h2 className="m-0 text-[15px] font-semibold">
+          {me.user.hasPassword ? "Change password" : "Set a password"}
+        </h2>
         <form
           className="flex flex-col gap-3"
           onSubmit={(e) => {
@@ -77,15 +126,46 @@ function AccountSection() {
         >
           {me.user.hasPassword ? (
             <Field label="Current password" htmlFor="pw-current">
-              <Input id="pw-current" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw((p) => ({ ...p, current: e.target.value }))} required />
+              <Input
+                id="pw-current"
+                type="password"
+                autoComplete="current-password"
+                value={pw.current}
+                onChange={(e) =>
+                  setPw((p) => ({ ...p, current: e.target.value }))
+                }
+                required
+              />
             </Field>
           ) : null}
-          <Field label="New password" htmlFor="pw-next" help="At least 10 characters.">
-            <Input id="pw-next" type="password" autoComplete="new-password" minLength={10} value={pw.next} onChange={(e) => setPw((p) => ({ ...p, next: e.target.value }))} required />
+          <Field
+            label="New password"
+            htmlFor="pw-next"
+            help="At least 10 characters."
+          >
+            <Input
+              id="pw-next"
+              type="password"
+              autoComplete="new-password"
+              minLength={10}
+              value={pw.next}
+              onChange={(e) => setPw((p) => ({ ...p, next: e.target.value }))}
+              required
+            />
           </Field>
           <ErrorNote error={changePw.error} />
-          {changePw.isSuccess ? <p className="m-0 text-[13px] font-semibold text-good">Password changed.</p> : null}
-          <Button type="submit" variant="primary" size="sm" className="self-start" disabled={changePw.isPending}>
+          {changePw.isSuccess ? (
+            <p className="m-0 text-[13px] font-semibold text-good">
+              Password changed.
+            </p>
+          ) : null}
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            className="self-start"
+            disabled={changePw.isPending}
+          >
             Change password
           </Button>
         </form>
@@ -95,16 +175,29 @@ function AccountSection() {
         <h2 className="m-0 text-[15px] font-semibold">Organisations</h2>
         <ul className="m-0 flex list-none flex-col gap-0 p-0">
           {me.orgs.map((o) => (
-            <li key={o.id} className="flex items-center gap-3 border-t border-line-soft py-2.5 first:border-t-0">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-line-soft text-xs font-medium" aria-hidden>
+            <li
+              key={o.id}
+              className="flex items-center gap-3 border-t border-line-soft py-2.5 first:border-t-0"
+            >
+              <span
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-line-soft text-xs font-medium"
+                aria-hidden
+              >
                 {initials(o.name, 1)}
               </span>
               <span className="flex-1 text-sm font-semibold">{o.name}</span>
               <Pill>{o.role}</Pill>
               {o.id === me.org.id ? (
-                <span className="w-16 text-right text-xs text-muted">Current</span>
+                <span className="w-16 text-right text-xs text-muted">
+                  Current
+                </span>
               ) : (
-                <Button size="sm" className="w-16" disabled={switchOrg.isPending} onClick={() => switchOrg.mutate(o.id)}>
+                <Button
+                  size="sm"
+                  className="w-16"
+                  disabled={switchOrg.isPending}
+                  onClick={() => switchOrg.mutate(o.id)}
+                >
                   Switch
                 </Button>
               )}
@@ -121,8 +214,18 @@ function AccountSection() {
           <label htmlFor="new-org" className="sr-only">
             New organisation name
           </label>
-          <Input id="new-org" placeholder="New organisation name" value={orgName} onChange={(e) => setOrgName(e.target.value)} className="!w-64" required />
-          <Button type="submit" disabled={!orgName.trim() || createOrg.isPending}>
+          <Input
+            id="new-org"
+            placeholder="New organisation name"
+            value={orgName}
+            onChange={(e) => setOrgName(e.target.value)}
+            className="!w-64"
+            required
+          />
+          <Button
+            type="submit"
+            disabled={!orgName.trim() || createOrg.isPending}
+          >
             Create organisation
           </Button>
         </form>
@@ -137,9 +240,13 @@ function MembersSection() {
   const canManage = useCan("member:manage");
   const me = useMe();
   const members = useQuery({ queryKey: ["members"], queryFn: api.members });
-  const invites = useQuery({ queryKey: ["invites"], queryFn: api.invites, enabled: canManage });
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState<RoleName>("runner");
+  const invites = useQuery({
+    queryKey: ["invites"],
+    queryFn: api.invites,
+    enabled: canManage,
+  });
+  const [email, setEmail] = useKept("settings:invite-email", "");
+  const [role, setRole] = useKept<RoleName>("settings:invite-role", "runner");
   const [link, setLink] = useState<string | null>(null);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["members"] });
@@ -153,9 +260,19 @@ function MembersSection() {
       refresh();
     },
   });
-  const setMemberRole = useMutation({ mutationFn: (v: { userId: string; role: RoleName }) => api.setMemberRole(v.userId, v.role), onSettled: refresh });
-  const remove = useMutation({ mutationFn: (userId: string) => api.removeMember(userId), onSettled: refresh });
-  const revoke = useMutation({ mutationFn: (id: string) => api.revokeInvite(id), onSettled: refresh });
+  const setMemberRole = useMutation({
+    mutationFn: (v: { userId: string; role: RoleName }) =>
+      api.setMemberRole(v.userId, v.role),
+    onSettled: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (userId: string) => api.removeMember(userId),
+    onSettled: refresh,
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => api.revokeInvite(id),
+    onSettled: refresh,
+  });
 
   return (
     <div className="flex flex-wrap items-start gap-6">
@@ -175,12 +292,20 @@ function MembersSection() {
                 <tr key={m.userId} className="border-t border-line-soft">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-inverse text-xs font-medium text-on-inverse" aria-hidden>
+                      <span
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-inverse text-xs font-medium text-on-inverse"
+                        aria-hidden
+                      >
                         {initials(m.name)}
                       </span>
                       <span className="flex flex-col">
                         <span className="font-semibold">
-                          {m.name} {m.you ? <span className="font-normal text-muted">(you)</span> : null}
+                          {m.name}{" "}
+                          {m.you ? (
+                            <span className="font-normal text-muted">
+                              (you)
+                            </span>
+                          ) : null}
                         </span>
                         <span className="text-xs text-muted">{m.email}</span>
                       </span>
@@ -192,27 +317,48 @@ function MembersSection() {
                         aria-label={`${m.name}'s role`}
                         value={m.role}
                         className="!h-[34px] !w-auto text-[13px] font-semibold"
-                        disabled={setMemberRole.isPending || (m.role === "owner" && me.role !== "owner")}
-                        onChange={(e) => setMemberRole.mutate({ userId: m.userId, role: e.target.value as RoleName })}
+                        disabled={
+                          setMemberRole.isPending ||
+                          (m.role === "owner" && me.role !== "owner")
+                        }
+                        onChange={(e) =>
+                          setMemberRole.mutate({
+                            userId: m.userId,
+                            role: e.target.value as RoleName,
+                          })
+                        }
                       >
-                        {(["owner", "editor", "runner", "viewer"] as const).map((r) => (
-                          <option key={r} value={r} disabled={r === "owner" && me.role !== "owner"}>
-                            {r}
-                          </option>
-                        ))}
+                        {(["owner", "editor", "runner", "viewer"] as const).map(
+                          (r) => (
+                            <option
+                              key={r}
+                              value={r}
+                              disabled={r === "owner" && me.role !== "owner"}
+                            >
+                              {r}
+                            </option>
+                          ),
+                        )}
                       </Select>
                     ) : (
                       <Pill>{m.role}</Pill>
                     )}
                   </td>
-                  <td className="px-2 py-3 text-muted">{m.lastSignInAt ? ago(m.lastSignInAt) : "Never"}</td>
+                  <td className="px-2 py-3 text-muted">
+                    {m.lastSignInAt ? ago(m.lastSignInAt) : "Never"}
+                  </td>
                   <td className="px-4 py-3 text-right">
                     {canManage && !m.you ? (
                       <button
                         type="button"
                         className="text-xs font-semibold text-bad hover:underline"
                         onClick={() => {
-                          if (confirm(`Remove ${m.name}? Their sessions and access tokens stop working.`)) remove.mutate(m.userId);
+                          if (
+                            confirm(
+                              `Remove ${m.name}? Their sessions and access tokens stop working.`,
+                            )
+                          )
+                            remove.mutate(m.userId);
                         }}
                       >
                         Remove
@@ -245,28 +391,60 @@ function MembersSection() {
                 invite.mutate();
               }}
             >
-              <Field label="Email (optional)" htmlFor="inv-email" help="With an email, only that person can use the link.">
-                <Input id="inv-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <Field
+                label="Email (optional)"
+                htmlFor="inv-email"
+                help="With an email, only that person can use the link."
+              >
+                <Input
+                  id="inv-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
               </Field>
               <Field label="Role" htmlFor="inv-role" help={ROLE_HELP[role]}>
-                <Select id="inv-role" value={role} onChange={(e) => setRole(e.target.value as RoleName)}>
-                  {(["viewer", "runner", "editor", "owner"] as const).map((r) => (
-                    <option key={r} value={r} disabled={r === "owner" && me.role !== "owner"}>
-                      {r}
-                    </option>
-                  ))}
+                <Select
+                  id="inv-role"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as RoleName)}
+                >
+                  {(["viewer", "runner", "editor", "owner"] as const).map(
+                    (r) => (
+                      <option
+                        key={r}
+                        value={r}
+                        disabled={r === "owner" && me.role !== "owner"}
+                      >
+                        {r}
+                      </option>
+                    ),
+                  )}
                 </Select>
               </Field>
               <ErrorNote error={invite.error} />
-              <Button type="submit" variant="primary" disabled={invite.isPending}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={invite.isPending}
+              >
                 Create invite link
               </Button>
             </form>
             {link ? (
               <div className="flex flex-col gap-2 rounded-[10px] border border-good bg-good-soft p-3">
-                <span className="text-xs font-semibold text-good">Send this link. It works once and expires in 7 days; it will not be shown again.</span>
-                <code className="font-mono text-xs break-all text-ink">{link}</code>
-                <Button size="sm" className="self-start" onClick={() => void navigator.clipboard.writeText(link)}>
+                <span className="text-xs font-semibold text-good">
+                  Send this link. It works once and expires in 7 days; it will
+                  not be shown again.
+                </span>
+                <code className="font-mono text-xs break-all text-ink">
+                  {link}
+                </code>
+                <Button
+                  size="sm"
+                  className="self-start"
+                  onClick={() => void navigator.clipboard.writeText(link)}
+                >
                   Copy link
                 </Button>
               </div>
@@ -277,9 +455,15 @@ function MembersSection() {
               <h2 className="m-0 text-[15px] font-semibold">Pending invites</h2>
               {invites.data.map((i) => (
                 <div key={i.id} className="flex items-center gap-2 text-[13px]">
-                  <span className="flex-1 truncate">{i.email ?? "Anyone with the link"}</span>
+                  <span className="flex-1 truncate">
+                    {i.email ?? "Anyone with the link"}
+                  </span>
                   <Pill>{i.role}</Pill>
-                  <button type="button" className="text-xs font-semibold text-bad hover:underline" onClick={() => revoke.mutate(i.id)}>
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-bad hover:underline"
+                    onClick={() => revoke.mutate(i.id)}
+                  >
                     Revoke
                   </button>
                 </div>
@@ -296,51 +480,84 @@ function TokensSection() {
   const qc = useQueryClient();
   const me = useMe();
   const tokens = useQuery({ queryKey: ["tokens"], queryFn: api.tokens });
-  const [name, setName] = useState("");
-  const [scopes, setScopes] = useState<PermissionName[]>(["workspace:read"]);
-  const [days, setDays] = useState("90");
+  const [name, setName] = useKept("settings:token-name", "");
+  const [scopes, setScopes] = useKept<PermissionName[]>(
+    "settings:token-scopes",
+    ["workspace:read"],
+  );
+  const [days, setDays] = useKept("settings:token-days", "90");
   const [made, setMade] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () => api.createToken({ name, scopes, expiresInDays: days ? Number(days) : null }),
+    mutationFn: () =>
+      api.createToken({
+        name,
+        scopes,
+        expiresInDays: days ? Number(days) : null,
+      }),
     onSuccess: (r) => {
       setMade(r.token);
       setName("");
       void qc.invalidateQueries({ queryKey: ["tokens"] });
     },
   });
-  const revoke = useMutation({ mutationFn: (id: string) => api.revokeToken(id), onSettled: () => void qc.invalidateQueries({ queryKey: ["tokens"] }) });
+  const revoke = useMutation({
+    mutationFn: (id: string) => api.revokeToken(id),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["tokens"] }),
+  });
 
   return (
     <div className="flex flex-wrap items-start gap-6">
       <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-3">
         <p className="m-0 text-sm text-muted">
-          Tokens let scripts and outside agents call Conclave as you, limited to the scopes you pick. Send them as <code className="font-mono text-xs">Authorization: Bearer cnc_…</code>.
+          Tokens let scripts and outside agents call Conclave as you, limited to
+          the scopes you pick. Send them as{" "}
+          <code className="font-mono text-xs">Authorization: Bearer cnc_…</code>
+          .
         </p>
         <div className="overflow-hidden rounded-[14px] border border-line bg-surface">
           {tokens.data?.map((t, i) => (
-            <div key={t.id} className={cx("flex flex-wrap items-center gap-3 px-4 py-3", i > 0 && "border-t border-line-soft")}>
+            <div
+              key={t.id}
+              className={cx(
+                "flex flex-wrap items-center gap-3 px-4 py-3",
+                i > 0 && "border-t border-line-soft",
+              )}
+            >
               <span className="flex min-w-[200px] flex-1 flex-col gap-0.5">
                 <span className="text-sm font-semibold">{t.name}</span>
-                <span className="font-mono text-xs text-muted">{t.prefix}…</span>
+                <span className="font-mono text-xs text-muted">
+                  {t.prefix}…
+                </span>
               </span>
               <span className="flex max-w-[320px] flex-wrap gap-1">
                 {t.scopes.map((s) => (
                   <Pill key={s}>{s}</Pill>
                 ))}
               </span>
-              <span className="w-28 text-right text-xs text-muted">{t.lastUsedAt ? `used ${ago(t.lastUsedAt)}` : "never used"}</span>
+              <span className="w-28 text-right text-xs text-muted">
+                {t.lastUsedAt ? `used ${ago(t.lastUsedAt)}` : "never used"}
+              </span>
               <button
                 type="button"
                 className="text-xs font-semibold text-bad hover:underline"
                 onClick={() => {
-                  if (confirm(`Revoke ${t.name}? Anything using it stops working.`)) revoke.mutate(t.id);
+                  if (
+                    confirm(
+                      `Revoke ${t.name}? Anything using it stops working.`,
+                    )
+                  )
+                    revoke.mutate(t.id);
                 }}
               >
                 Revoke
               </button>
             </div>
           ))}
-          {tokens.data?.length === 0 ? <p className="m-0 px-4 py-6 text-center text-[13px] text-muted">No tokens yet.</p> : null}
+          {tokens.data?.length === 0 ? (
+            <p className="m-0 px-4 py-6 text-center text-[13px] text-muted">
+              No tokens yet.
+            </p>
+          ) : null}
         </div>
       </div>
       <aside className="flex max-w-[380px] flex-[1_1_300px] flex-col gap-3.5">
@@ -354,35 +571,75 @@ function TokensSection() {
             }}
           >
             <Field label="Name" htmlFor="tok-name">
-              <Input id="tok-name" placeholder="Nightly report script" value={name} onChange={(e) => setName(e.target.value)} required />
+              <Input
+                id="tok-name"
+                placeholder="Nightly report script"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
             </Field>
             <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-              <legend className="mb-2 p-0 text-[13px] font-semibold">Scopes</legend>
-              {SCOPES.filter((s) => me.permissions.includes(s.value)).map((s) => (
-                <label key={s.value} className="flex items-center gap-2 text-[13px]">
-                  <input
-                    type="checkbox"
-                    checked={scopes.includes(s.value)}
-                    onChange={(e) => setScopes((cur) => (e.target.checked ? [...cur, s.value] : cur.filter((x) => x !== s.value)))}
-                    className="h-[18px] w-[18px] accent-[var(--accent)]"
-                  />
-                  {s.label}
-                </label>
-              ))}
+              <legend className="mb-2 p-0 text-[13px] font-semibold">
+                Scopes
+              </legend>
+              {SCOPES.filter((s) => me.permissions.includes(s.value)).map(
+                (s) => (
+                  <label
+                    key={s.value}
+                    className="flex items-center gap-2 text-[13px]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={scopes.includes(s.value)}
+                      onChange={(e) =>
+                        setScopes((cur) =>
+                          e.target.checked
+                            ? [...cur, s.value]
+                            : cur.filter((x) => x !== s.value),
+                        )
+                      }
+                      className="h-[18px] w-[18px] accent-[var(--accent)]"
+                    />
+                    {s.label}
+                  </label>
+                ),
+              )}
             </fieldset>
-            <Field label="Expires after (days)" htmlFor="tok-days" help="Leave empty for no expiry.">
-              <Input id="tok-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
+            <Field
+              label="Expires after (days)"
+              htmlFor="tok-days"
+              help="Leave empty for no expiry."
+            >
+              <Input
+                id="tok-days"
+                inputMode="numeric"
+                value={days}
+                onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))}
+              />
             </Field>
             <ErrorNote error={create.error} />
-            <Button type="submit" variant="primary" disabled={!name.trim() || scopes.length === 0 || create.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={!name.trim() || scopes.length === 0 || create.isPending}
+            >
               Create token
             </Button>
           </form>
           {made ? (
             <div className="flex flex-col gap-2 rounded-[10px] border border-good bg-good-soft p-3">
-              <span className="text-xs font-semibold text-good">Copy it now. It will not be shown again.</span>
-              <code className="font-mono text-xs break-all text-ink">{made}</code>
-              <Button size="sm" className="self-start" onClick={() => void navigator.clipboard.writeText(made)}>
+              <span className="text-xs font-semibold text-good">
+                Copy it now. It will not be shown again.
+              </span>
+              <code className="font-mono text-xs break-all text-ink">
+                {made}
+              </code>
+              <Button
+                size="sm"
+                className="self-start"
+                onClick={() => void navigator.clipboard.writeText(made)}
+              >
                 Copy token
               </Button>
             </div>
@@ -394,7 +651,7 @@ function TokensSection() {
 }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<Tab>("account");
+  const [tab, setTab] = useKept<Tab>("settings:tab", "account");
   const me = useMe();
   const canManageOrg = useCan("org:manage");
   const tabs: { key: Tab; label: string }[] = [
@@ -409,21 +666,46 @@ export function SettingsPage() {
   ];
   return (
     <main className="flex flex-col gap-5 px-4 py-5 md:px-9 md:py-7">
-      <PageHeader title="Settings" subtitle={`${me.user.name} · ${me.org.name} · ${me.role}`} />
-      <nav aria-label="Settings sections" className="no-scrollbar flex gap-6 overflow-x-auto whitespace-nowrap border-b border-line">
+      <PageHeader
+        title="Settings"
+        subtitle={`${me.user.name} · ${me.org.name} · ${me.role}`}
+      />
+      <nav
+        aria-label="Settings sections"
+        className="no-scrollbar flex gap-6 overflow-x-auto whitespace-nowrap border-b border-line"
+      >
         {tabs.map((t) => (
           <button
             key={t.key}
             type="button"
             aria-current={tab === t.key ? "page" : undefined}
             onClick={() => setTab(t.key)}
-            className={cx("-mb-px border-b-2 px-0.5 py-2.5 text-sm", tab === t.key ? "border-accent font-semibold text-accent-ink" : "border-transparent text-ink-2 hover:text-ink")}
+            className={cx(
+              "-mb-px border-b-2 px-0.5 py-2.5 text-sm",
+              tab === t.key
+                ? "border-accent font-semibold text-accent-ink"
+                : "border-transparent text-ink-2 hover:text-ink",
+            )}
           >
             {t.label}
           </button>
         ))}
       </nav>
-      {tab === "account" ? <AccountSection /> : tab === "security" ? <SecuritySection /> : tab === "notifications" ? <NotificationsSection /> : tab === "members" ? <MembersSection /> : tab === "sso" ? <SsoSection /> : tab === "devices" ? <DevicesSection /> : <TokensSection />}
+      {tab === "account" ? (
+        <AccountSection />
+      ) : tab === "security" ? (
+        <SecuritySection />
+      ) : tab === "notifications" ? (
+        <NotificationsSection />
+      ) : tab === "members" ? (
+        <MembersSection />
+      ) : tab === "sso" ? (
+        <SsoSection />
+      ) : tab === "devices" ? (
+        <DevicesSection />
+      ) : (
+        <TokensSection />
+      )}
     </main>
   );
 }

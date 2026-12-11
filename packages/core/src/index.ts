@@ -24,7 +24,9 @@ export { decide, Policies, type PolicyQuestion, type PolicyRule } from "./polici
 export { ModuleRegistry, egressFetch, allowedHosts, toModuleDto } from "./modules";
 export { Orchestrator, type OrchestratorOptions } from "./orchestrator";
 export { SecretVault } from "./secrets";
+export { readFile, workspaceOfFile, MAX_FILE_BYTES } from "./files";
 export { fillBrief, nextFire, Triggers } from "./triggers";
+export { Channels, readDecision } from "./channels";
 export { builtInTemplates, findTemplate } from "./templates";
 export { Workspaces, toTemplateDto, type RoleAssignment } from "./workspaces";
 export { blankWorkspace, builderAnswersSchema, composeWorkspace, type BuilderAnswers } from "./builder";

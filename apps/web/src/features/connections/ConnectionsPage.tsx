@@ -8,7 +8,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import { useCan } from "../../lib/auth";
+import { useCan, useMe } from "../../lib/auth";
 import { money } from "../../lib/format";
 import { moduleLook, PORT_GROUPS } from "../../lib/palette";
 import { Mark, WorkspaceMark, type MarkName } from "../../ui/marks";
@@ -36,6 +36,7 @@ import {
   useContextMenu,
 } from "../../ui";
 import { markFor } from "../../shell/Sidebar";
+import { useKept, useKeptFields } from "../../lib/kept";
 
 const DISABLED = "Disabled by the kill switch.";
 const ADD_LABEL: Record<string, string> = {
@@ -299,6 +300,7 @@ function ConnectionRow({
         },
       ];
   const ctx = useContextMenu(() => ({ title: c.name, items }));
+  const me = useMe();
   const where = c.docked
     ? `${c.docked.name} ${c.docked.version} · ${c.dock} dock`
     : DOCKS.has(c.dock)
@@ -333,7 +335,19 @@ function ConnectionRow({
         size={32}
       />
       <span className="flex min-w-0 flex-col gap-0.5 py-3">
-        <span className="truncate text-ink">{c.name}</span>
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-ink">{c.name}</span>
+          {c.personal ? (
+            <span
+              className="shrink-0 text-xs text-muted"
+              title={`Runs on ${c.personal.userId === me.user.id ? "your" : `${c.personal.name}'s`} own plan. Only tasks ${c.personal.userId === me.user.id ? "you start" : "they start"} use it`}
+            >
+              {c.personal.userId === me.user.id
+                ? "Your plan"
+                : `${c.personal.name}'s plan`}
+            </span>
+          ) : null}
+        </span>
         <span className="truncate text-[13px]" title={problem ?? undefined}>
           {problem ? (
             <>
@@ -584,8 +598,11 @@ function AddConnection({
   onBack: () => void;
 }) {
   const qc = useQueryClient();
-  const [search, setSearch] = useState("");
-  const [group, setGroup] = useState<string | null>(null);
+  const [search, setSearch] = useKept("connections:manual:search", "");
+  const [group, setGroup] = useKept<string | null>(
+    "connections:manual:group",
+    null,
+  );
   const groups = [...new Set(modules.map(portOf))];
   const visible = modules.filter(
     (m) =>
@@ -594,11 +611,20 @@ function AddConnection({
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
-  const [moduleId, setModuleId] = useState<string>("");
+  const [moduleId, setModuleId] = useKept<string>(
+    "connections:manual:module",
+    "",
+  );
   const mod = modules.find((m) => m.id === moduleId);
-  const [name, setName] = useState("");
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [limit, setLimit] = useState("");
+  const [name, setName] = useKept("connections:manual:name", "");
+  // Keys and tokens are never kept: they stay in memory while the form is open.
+  const [values, setValues] = useKeptFields(
+    `connections:manual:values:${moduleId}`,
+    (mod?.configFields ?? [])
+      .filter((f) => f.type === "secret")
+      .map((f) => f.key),
+  );
+  const [limit, setLimit] = useKept("connections:manual:limit", "");
   const [result, setResult] = useState<ConnectionTestDto | null>(null);
 
   const save = useMutation({
@@ -1141,9 +1167,13 @@ export function ConnectionsPage() {
   });
   const searchRef = useRef<HTMLInputElement>(null);
   const canManage = useCan("connection:manage");
-  const [adding, setAddingRaw] = useState(false);
-  const [pick, setPick] = useState<PluginDto | null>(null);
-  const [manual, setManual] = useState(false);
+  // The add window, and the app chosen in it, stay open while you look elsewhere.
+  const [adding, setAddingRaw] = useKept("connections:adding", false);
+  const [pick, setPick] = useKept<PluginDto | null>(
+    "connections:adding:app",
+    null,
+  );
+  const [manual, setManual] = useKept("connections:adding:manual", false);
   const setAdding = (v: boolean) => {
     setAddingRaw(v);
     if (!v) {

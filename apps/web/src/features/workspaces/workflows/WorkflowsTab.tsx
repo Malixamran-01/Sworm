@@ -1,9 +1,12 @@
-import type { Step, WorkspaceDetailDto } from "@conclave/contract";
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import type { Step, TaskTypeDto, WorkspaceDetailDto } from "@conclave/contract";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { api } from "../../../lib/api";
 import { useWorkspaceCan } from "../../../lib/auth";
-import { Card, cx, Pill } from "../../../ui";
+import { ago, money } from "../../../lib/format";
+import { useKept } from "../../../lib/kept";
+import { Card, CloseButton, cx, ErrorNote, MenuButton, Modal, Pill, railOf, StepRail, useContextMenu, type MenuItem } from "../../../ui";
 import { useWorkspace } from "../WorkspaceLayout";
 import { KIND_LOOK } from "./editor/graph";
 
@@ -13,7 +16,84 @@ const label = (s: Step) => (s.kind === "approval" ? s.title : s.key.replace(/_/g
 export function WorkflowsTab() {
   const { ws } = useWorkspace();
   const editable = useWorkspaceCan(ws.data, "workspace:edit");
+  const canRun = useWorkspaceCan(ws.data, "task:run");
   const targets = useQuery({ queryKey: ["call-targets"], queryFn: api.callTargets });
+  const tasks = useQuery({ queryKey: ["tasks", ws.data?.id], queryFn: () => api.tasks(ws.data!.id), enabled: !!ws.data });
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  // Starting a task from here opens the composer on the Tasks tab with this workflow chosen.
+  const [, setComposerWorkflow] = useKept(`task:workflow:${ws.data?.id ?? ""}`, "");
+  const [, setComposerOpen] = useKept(`task:composer-open:${ws.data?.id ?? ""}`, false);
+  const [past, setPast] = useState<TaskTypeDto | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const duplicate = useMutation({
+    mutationFn: (tt: TaskTypeDto) => {
+      const taken = new Set(ws.data!.taskTypes.map((t) => t.key));
+      let key = `${tt.key}-copy`;
+      for (let n = 2; taken.has(key); n++) key = `${tt.key}-copy-${n}`;
+      return api.createTaskType(ws.data!.id, { key, name: `${tt.name} (copy)`, description: tt.description, inputFields: tt.inputFields, workflow: tt.workflow });
+    },
+    onSuccess: (next) => qc.setQueryData(["workspace", next.id], next),
+  });
+  const remove = useMutation({
+    mutationFn: (tt: TaskTypeDto) => api.deleteTaskType(ws.data!.id, tt.key),
+    onSuccess: (next) => qc.setQueryData(["workspace", next.id], next),
+  });
+  const ranOf = (tt: TaskTypeDto) => (tasks.data ?? []).filter((t) => t.taskTypeId === tt.id);
+
+  /** Everything you can do with a workflow: the card's "⋯" menu, and the same list on right-click. */
+  const menuFor = (tt: TaskTypeDto): { title: string; items: MenuItem[] } => {
+    const n = ranOf(tt).length;
+    const editorPath = `/workspaces/${ws.data!.id}/workflows/${tt.key}`;
+    return {
+      title: tt.name,
+      items: [
+        ...(canRun
+          ? [
+              {
+                label: "Start a task with it",
+                onSelect: () => {
+                  setComposerWorkflow(tt.id);
+                  setComposerOpen(true);
+                  void navigate({ to: `/workspaces/${ws.data!.id}`, hash: "new-task" });
+                },
+              },
+            ]
+          : []),
+        { label: n ? `See past tasks (${n})` : "See past tasks", onSelect: () => setPast(tt), disabled: !n, description: n ? undefined : "None yet" },
+        ...(editable
+          ? [
+              { label: "Open editor", to: editorPath, divider: true },
+              { label: "Duplicate", onSelect: () => duplicate.mutate(tt) },
+              { label: "Repeat on a schedule…", to: `/workspaces/${ws.data!.id}/settings` },
+            ]
+          : []),
+        {
+          label: copied === tt.key ? "Link copied" : "Copy link",
+          divider: !editable,
+          onSelect: () => {
+            void navigator.clipboard.writeText(`${location.origin}${editorPath}`);
+            setCopied(tt.key);
+            setTimeout(() => setCopied(null), 1500);
+          },
+        },
+        ...(editable
+          ? [
+              {
+                label: "Delete task type…",
+                danger: true,
+                divider: true,
+                onSelect: () => {
+                  const ran = n ? ` Its ${n} past task${n === 1 ? "" : "s"} stay in the history.` : "";
+                  if (window.confirm(`Delete ${tt.name}? New tasks can no longer use this workflow.${ran}`)) remove.mutate(tt);
+                },
+              },
+            ]
+          : []),
+      ],
+    };
+  };
+  const ctx = useContextMenu(menuFor);
   if (!ws.data) return null;
   const w = ws.data;
   const roleName = (key: string) => w.roles.find((r) => r.key === key)?.name ?? key;
@@ -45,8 +125,9 @@ export function WorkflowsTab() {
           </Link>
         ) : null}
       </div>
+      <ErrorNote error={duplicate.error ?? remove.error} />
       {w.taskTypes.map((tt) => (
-        <Card as="section" key={tt.id} className="flex flex-col gap-4 rounded-2xl p-5">
+        <Card as="section" key={tt.id} className="flex flex-col gap-4 rounded-2xl p-5" {...ctx.bind(tt)}>
           <div className="flex flex-wrap items-start gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <h2 className="m-0 text-base font-semibold">{tt.name}</h2>
@@ -61,6 +142,17 @@ export function WorkflowsTab() {
                 Open editor
               </Link>
             ) : null}
+            <MenuButton
+              items={menuFor(tt).items}
+              title={tt.name}
+              label={`More for ${tt.name}`}
+              width={240}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-surface text-ink-2 hover:bg-sunken"
+            >
+              <span aria-hidden className="text-base leading-none">
+                ⋯
+              </span>
+            </MenuButton>
           </div>
           <ol className="m-0 flex list-none flex-col gap-0 p-0">
             {tt.steps.map((s, i) => (
@@ -94,7 +186,56 @@ export function WorkflowsTab() {
           </ol>
         </Card>
       ))}
+      {ctx.menu}
+      <PastTasks tt={past} workspaceId={w.id} tasks={past ? ranOf(past) : []} onClose={() => setPast(null)} />
     </main>
+  );
+}
+
+/** The tasks a workflow has run, newest first, in a window: open one to see its result and trace. */
+function PastTasks({
+  tt,
+  workspaceId,
+  tasks,
+  onClose,
+}: {
+  tt: TaskTypeDto | null;
+  workspaceId: string;
+  tasks: { id: string; title: string; status: string; costUsd: number; createdAt: string; stepsDone: number; stepsTotal: number }[];
+  onClose: () => void;
+}) {
+  const rows = [...tasks].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const spent = rows.reduce((sum, t) => sum + t.costUsd, 0);
+  return (
+    <Modal open={!!tt} onClose={onClose} label={`Past tasks of ${tt?.name ?? ""}`} width={640}>
+      <div className="flex items-center gap-3 border-b border-line py-4 pr-4 pl-6">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h2 className="m-0 text-base font-medium">Past tasks of {tt?.name}</h2>
+          <span className="text-[13px] text-muted">
+            <span className="font-mono">{rows.length}</span> task{rows.length === 1 ? "" : "s"} · <span className="font-mono">{money(spent)}</span> in all
+          </span>
+        </div>
+        <CloseButton onClick={onClose} />
+      </div>
+      <ul className="m-0 flex max-h-[60vh] list-none flex-col overflow-y-auto p-2">
+        {rows.map((t) => (
+          <li key={t.id}>
+            <Link
+              to={`/workspaces/${workspaceId}/tasks/${t.id}`}
+              onClick={onClose}
+              className="flex h-11 items-center gap-3 rounded-lg px-4 text-[13px] text-ink no-underline transition-colors hover:bg-surface-2"
+            >
+              <span className="min-w-0 flex-1 truncate">{t.title}</span>
+              <StepRail segs={railOf(t as Parameters<typeof railOf>[0])} />
+              <span className="w-16 text-right font-mono text-xs text-muted">{money(t.costUsd)}</span>
+              <span className="w-24 text-right text-xs text-muted" title={new Date(t.createdAt).toLocaleString()}>
+                {ago(t.createdAt)}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Modal>
   );
 }
 

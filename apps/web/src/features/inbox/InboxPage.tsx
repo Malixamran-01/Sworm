@@ -18,6 +18,7 @@ import {
 import { ApprovalPanel, useDecide } from "./ApprovalActions";
 import { plainText } from "../../ui/Prose";
 import { QuestionPanel } from "./QuestionPanel";
+import { useKept } from "../../lib/kept";
 
 type Filter = "all" | "needs" | "done" | "problems";
 
@@ -28,11 +29,27 @@ const isProblem = (i: InboxItemDto) =>
 
 /** Each kind of item has one mark, in the colour of what it asks: waiting, done or wrong. */
 const KIND: Record<string, { icon: ReactNode; tone: string; word: string }> = {
-  approval: { icon: <ApproveIcon size={20} />, tone: "text-warn-ink", word: "Approval" },
-  question: { icon: <QuestionIcon size={20} />, tone: "text-warn-ink", word: "Question" },
+  approval: {
+    icon: <ApproveIcon size={20} />,
+    tone: "text-warn-ink",
+    word: "Approval",
+  },
+  question: {
+    icon: <QuestionIcon size={20} />,
+    tone: "text-warn-ink",
+    word: "Question",
+  },
   result: { icon: <ResultIcon size={20} />, tone: "text-good", word: "Done" },
-  problem: { icon: <ProblemIcon size={20} />, tone: "text-bad", word: "Problem" },
-  budget: { icon: <BudgetIcon size={20} />, tone: "text-warn-ink", word: "Budget" },
+  problem: {
+    icon: <ProblemIcon size={20} />,
+    tone: "text-bad",
+    word: "Problem",
+  },
+  budget: {
+    icon: <BudgetIcon size={20} />,
+    tone: "text-warn-ink",
+    word: "Budget",
+  },
 };
 
 /** "Approve the brief: Heat pumps" → the task, and what it wants. */
@@ -40,6 +57,30 @@ function split(item: InboxItemDto) {
   const at = item.title.indexOf(": ");
   if (at < 0) return { ask: null, task: item.title };
   return { ask: item.title.slice(0, at), task: item.title.slice(at + 2) };
+}
+
+/** Pictures, video and sound a waiting task has made, small, so they can be judged from here. */
+function MadeSoFar({ runId }: { runId: string }) {
+  const task = useQuery({ queryKey: ["task", runId], queryFn: () => api.task(runId), staleTime: 30_000 });
+  const latest = new Map<string, NonNullable<typeof task.data>["steps"][number]>();
+  for (const s of task.data?.steps ?? []) if (s.status !== "superseded") latest.set(s.key, s);
+  const files = [...latest.values()].reverse().flatMap((s) => s.files ?? []);
+  if (!files.length) return null;
+  return (
+    <ul className="m-0 ml-[68px] flex list-none flex-wrap gap-2 p-0" aria-label="Made so far">
+      {files.slice(0, 6).map((f) => (
+        <li key={f.id}>
+          <a href={f.url} target="_blank" rel="noreferrer" title={`Open ${f.name}`} className="block overflow-hidden rounded-lg border border-line bg-sunken">
+            {f.kind === "image" ? (
+              <img src={f.url} alt={f.name} loading="lazy" className="block size-24 object-cover" />
+            ) : (
+              <span className="grid size-24 place-items-center px-2 text-center text-xs text-muted">{f.kind === "video" ? "Video" : f.kind === "audio" ? "Sound" : "File"}</span>
+            )}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function Row({ item, first }: { item: InboxItemDto; first: boolean }) {
@@ -169,6 +210,7 @@ function Row({ item, first }: { item: InboxItemDto; first: boolean }) {
           {plainText(item.body)}
         </p>
       ) : null}
+      {item.kind === "approval" && !item.resolved && item.runId ? <MadeSoFar runId={item.runId} /> : null}
       {item.kind === "question" && !item.resolved && item.approvalId ? (
         <div className="ml-[68px]">
           <QuestionPanel
@@ -199,8 +241,8 @@ export function InboxPage() {
     queryKey: ["workspaces"],
     queryFn: api.workspaces,
   });
-  const [filter, setFilter] = useState<Filter>("all");
-  const [ws, setWs] = useState("");
+  const [filter, setFilter] = useKept<Filter>("inbox:filter", "all");
+  const [ws, setWs] = useKept("inbox:workspace", "");
   const all = (inbox.data ?? []).filter((i) => !ws || i.workspaceId === ws);
   const counts = {
     all: all.length,

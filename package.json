@@ -21,12 +21,14 @@
     "dev:web": "npm run dev --workspace @conclave/web",
     "start": "npm run start --workspace @conclave/server",
     "build:web": "npm run build --workspace @conclave/web",
+    "build:bridge": "node scripts/build-bridge.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "lint:core-names": "node scripts/lint-core-names.mjs",
     "test:pg": "node scripts/test-pg.mjs",
-    "test:a11y": "playwright test"
+    "test:a11y": "playwright test",
+    "bridge": "node apps/bridge/bin/conclave-bridge.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

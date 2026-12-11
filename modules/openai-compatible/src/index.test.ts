@@ -83,3 +83,12 @@ describe("answers from reasoning models", () => {
     expect(answerOf("Keeps <think> in the middle")).toBe("Keeps <think> in the middle");
   });
 });
+
+describe("media models", () => {
+  it("reads what a model makes from its name", async () => {
+    const { mediaKindOf, describeModel } = await import("./media");
+    expect(["gpt-image-2", "dall-e-3", "sora-2", "gpt-4o-mini-tts", "tts-1", "gpt-5.1", "llama3.3"].map(mediaKindOf)).toEqual(["image", "image", "video", "audio", "audio", undefined, undefined]);
+    expect(describeModel("sora-2", { inputPerMTok: 1, outputPerMTok: 2 })).toMatchObject({ makes: ["video"], mediaPricing: { perSecondUsd: 0.1 } });
+    expect(describeModel("gpt-5.1", { inputPerMTok: 1, outputPerMTok: 2 })).toEqual({ id: "gpt-5.1", pricing: { inputPerMTok: 1, outputPerMTok: 2 } });
+  });
+});

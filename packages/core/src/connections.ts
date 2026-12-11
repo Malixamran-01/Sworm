@@ -1,7 +1,7 @@
 import { newId, type AgentSkill, type ConnectionDto, type ConnectionStatus, type ConnectionTestDto, type ModelInfo, type PortRef, type ToolInfo, type KnowledgeSource, type WorkflowInfo } from "@conclave/contract";
 import { iso, json, num, type Db, type Queryable } from "@conclave/db";
 import type { DockedModuleInfo, ModuleInstance } from "@conclave/module-sdk";
-import { invalid, notFound, type Actor } from "./errors";
+import { ConclaveError, invalid, notFound, type Actor } from "./errors";
 import { egressFetch, ModuleRuntime, type ModuleRegistry } from "./modules";
 import type { OAuthFlows } from "./oauth";
 import type { SecretVault } from "./secrets";
@@ -28,6 +28,8 @@ interface ConnectionRow {
   ports: string[] | null;
   remote_manifest: DockedModuleInfo | null;
   plugin_id: string | null;
+  personal_user_id: string | null;
+  personal_name?: string | null;
   month_spend?: string | number;
   used_by?: { workspaceId: string; workspaceName: string }[] | null;
 }
@@ -36,7 +38,8 @@ interface ConnectionRow {
 const CONNECTION_SELECT = `select c.*,
   coalesce((select sum(u.cost_usd) from usage_ledger u where u.connection_id = c.id and u.at >= date_trunc('month', now())), 0) as month_spend,
   (select coalesce(jsonb_agg(distinct jsonb_build_object('workspaceId', w.id, 'workspaceName', w.name)), '[]'::jsonb)
-     from roles r join workspaces w on w.id = r.workspace_id where r.connection_id = c.id and w.archived_at is null) as used_by
+     from roles r join workspaces w on w.id = r.workspace_id where r.connection_id = c.id and w.archived_at is null) as used_by,
+  (select u.name from users u where u.id = c.personal_user_id) as personal_name
   from connections c`;
 
 export interface ConnectionInput {
@@ -80,8 +83,16 @@ function toDto(row: ConnectionRow, registry?: ModuleRegistry): ConnectionDto {
     pluginId: row.plugin_id ?? null,
     ...(logoOfConnection(row) ? { logo: logoOfConnection(row)! } : {}),
     ...(usesOAuth(row.config) ? { oauth: { signedIn: row.secret_keys.includes("oauth"), expiresAt: null } } : {}),
+    ...(row.personal_user_id ? { personal: { userId: row.personal_user_id, name: row.personal_name ?? "its owner" } } : {}),
   };
 }
+
+/** Connections that run on one person's own plan. */
+export const PLAN_MODULE = "conclave/chatgpt-plan";
+const isPlanBridge = (moduleId: string, config: Record<string, unknown>) => moduleId === "conclave/bridge" && (config.plan === "yes" || config.plan === true);
+
+const ownerOnly = (name: string) =>
+  new ConclaveError(403, "Not allowed", `${name} runs on its owner's own plan. Only they can sign it in or change it.`);
 
 export class Connections {
   readonly runtime = new ModuleRuntime();
@@ -161,11 +172,22 @@ export class Connections {
     if (!this.registry.has(input.moduleId)) throw invalid([`Module "${input.moduleId}" is not installed.`]);
     const { manifest, config, secrets } = this.parseValues(input.moduleId, input.values ?? {}, false);
     const id = newId();
+    // A plan connection belongs to one person: whoever signs in with ChatGPT, or whoever owns the computer the tool runs on.
+    let personal: string | null = manifest.id === PLAN_MODULE ? actor.userId : null;
+    if (isPlanBridge(manifest.id, config)) {
+      const [device] = await this.db.query<{ user_id: string }>(
+        `select user_id from bridge_devices where org_id = $1 and name = $2 and revoked_at is null order by created_at desc limit 1`,
+        [actor.orgId, String(config.device ?? "")],
+      );
+      if (!device) throw invalid([`There is no paired device called "${String(config.device ?? "")}". Pair it in Settings, Devices.`]);
+      if (device.user_id !== actor.userId) throw invalid(["Only the person whose computer this is can use their own plan on it."]);
+      personal = actor.userId;
+    }
     await this.db.tx(async (q) => {
       const secretId = Object.keys(secrets).length > 0 ? await this.vault.store(q, actor.orgId, secrets) : null;
       await q.query(
-        `insert into connections (id, org_id, name, module_id, module_version, dock, config, secret_id, secret_keys, spend_limit_usd, plugin_id)
-         values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11)`,
+        `insert into connections (id, org_id, name, module_id, module_version, dock, config, secret_id, secret_keys, spend_limit_usd, plugin_id, personal_user_id)
+         values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11, $12)`,
         [
           id,
           actor.orgId,
@@ -178,6 +200,7 @@ export class Connections {
           json(Object.keys(secrets)),
           input.spendLimitUsd ?? null,
           input.pluginId?.slice(0, 200) ?? null,
+          personal,
         ],
       );
       await audit(q, actor, "connection.created", id, { module: manifest.id });
@@ -188,6 +211,7 @@ export class Connections {
   async update(actor: Actor, id: string, patch: Partial<ConnectionInput>): Promise<ConnectionDto> {
     await this.db.tx(async (q) => {
       const row = await this.row(q, actor, id);
+      if (row.personal_user_id && row.personal_user_id !== actor.userId && patch.values) throw ownerOnly(row.name);
       if (patch.values) {
         const { config, secrets } = this.parseValues(row.module_id, patch.values, true);
         const merged = { ...row.config, ...config };
@@ -236,6 +260,7 @@ export class Connections {
   /** What signing in with OAuth needs: the module, config and secrets. Core only. */
   async oauthTarget(actor: Actor, id: string): Promise<{ moduleId: string; config: Record<string, unknown>; secrets: Record<string, string> }> {
     const row = await this.row(this.db, actor, id);
+    if (row.personal_user_id && row.personal_user_id !== actor.userId) throw ownerOnly(row.name);
     return { moduleId: row.module_id, config: row.config, secrets: row.secret_id ? await this.vault.reveal(this.db, row.secret_id) : {} };
   }
 

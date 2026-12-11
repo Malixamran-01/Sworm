@@ -91,7 +91,17 @@ export const roleStepSchema = z.object({
   /** Template rendered with {{input.x}} and {{steps.key.output}}. */
   prompt: z.string().min(1),
   maxTokens: z.number().int().min(16).max(128_000).default(4_000),
-  output: z.enum(["text", "json"]).default("text"),
+  /** What the step makes: text, JSON, or a file (image, video, audio) from a model that can make it. */
+  output: z.enum(["text", "json", "image", "video", "audio"]).default("text"),
+  /** Image, video and audio steps: the shape of what to make. */
+  media: z
+    .object({
+      size: z.string().max(20).optional(),
+      quality: z.enum(["low", "medium", "high", "auto"]).optional(),
+      seconds: z.number().int().min(1).max(60).optional(),
+      voice: z.string().max(40).optional(),
+    })
+    .optional(),
   retry: retryPolicySchema.optional(),
   timeoutMs: z.number().int().min(1_000).max(3_600_000).default(300_000),
   /** Per-call price for nodes that neither meter nor report usage (COST-004). */

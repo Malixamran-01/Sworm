@@ -8,7 +8,7 @@ function pickHeaders(headers: Record<string, string | string[] | undefined>): Re
   for (const [k, v] of Object.entries(headers)) {
     const key = k.toLowerCase();
     if (key === "cookie" || key === "authorization") continue;
-    if (key === "content-type" || key === "user-agent" || key.startsWith("x-")) out[key] = (Array.isArray(v) ? v.join(", ") : (v ?? "")).slice(0, 1_000);
+    if (key === "content-type" || key === "user-agent" || key.startsWith("x-") || key.startsWith("webhook-") || key === "idempotency-key") out[key] = (Array.isArray(v) ? v.join(", ") : (v ?? "")).slice(0, 1_000);
   }
   return out;
 }
@@ -29,10 +29,11 @@ export function hookRoutes(app: FastifyInstance, conclave: Conclave): void {
       return reply.code(202).send({ accepted: true });
     });
     // A webhook trigger (SRS 4.11): the token in the path is the credential. The body becomes {{payload}} in the brief.
+    // The call is kept and answered at once; the task starts after. A delivery id header makes the sender's retries harmless.
     scope.post("/v1/hooks/triggers/:token", { config: { guard: { auth: "public" } }, bodyLimit: 256 * 1024 }, async (req, reply) => {
       limiter.check(`trigger:${req.ip}`);
-      const started = await conclave.triggers.fireWebhook(param("token")(req) ?? "", req.body ?? null);
-      return reply.code(202).send({ accepted: true, taskId: started.runId });
+      const kept = await conclave.triggers.receiveWebhook(param("token")(req) ?? "", req.body ?? null, pickHeaders(req.headers));
+      return reply.code(202).send({ accepted: true, eventId: kept.eventId, duplicate: kept.duplicate });
     });
   });
 }

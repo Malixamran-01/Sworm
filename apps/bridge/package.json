@@ -16,6 +16,7 @@
   "dependencies": {
     "@conclave/contract": "*",
     "@conclave/module-sdk": "*",
+    "@conclave/module-cli-agent": "*",
     "tsx": "^4.23.0"
   }
 }

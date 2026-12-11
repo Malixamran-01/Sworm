@@ -3,6 +3,7 @@ import { migrate, type Db } from "@conclave/db";
 import { PostgresEngine, type EngineWorker, type ExecutionEngine, type WorkerOptions } from "@conclave/engine";
 import type { ConclaveModule } from "@conclave/module-sdk";
 import { Access } from "./access";
+import { Channels } from "./channels";
 import { Accounts } from "./accounts";
 import { Connections } from "./connections";
 import { bridgeSigningKey, Devices } from "./devices";
@@ -17,6 +18,8 @@ import { OtelExporter, type OtelOptions } from "./otel";
 import { Policies } from "./policies";
 import { SecretVault } from "./secrets";
 import { Triggers } from "./triggers";
+import { configureCause } from "./cause";
+import { hkdfSync } from "node:crypto";
 import { OAuthFlows } from "./oauth";
 import { DEFAULT_REGISTRY, McpDirectory, Plugins } from "./plugins";
 import { Workspaces } from "./workspaces";
@@ -38,7 +41,7 @@ export interface ConclaveOptions {
   /** Relying party for passkeys (ACC-002). Defaults to localhost. */
   webauthn?: WebAuthnConfig;
   /** The plugin catalogue: the MCP registry to search (null turns the directory off), and the base URL OAuth sign-ins return to. */
-  plugins?: { registry?: string | null; publicUrl?: string };
+  plugins?: { registry?: string | null; publicUrl?: string; /** Sign in with ChatGPT: this host's stable, opaque id. */ hostId?: string };
 }
 
 export interface Conclave {
@@ -52,6 +55,8 @@ export interface Conclave {
   orchestrator: Orchestrator;
   /** Schedules and webhooks that start tasks. */
   triggers: Triggers;
+  /** Chats and email lists linked to workspaces: results out, tasks and answers in. */
+  channels: Channels;
   /** What tasks may use: allow, ask first, never. */
   policies: Policies;
   /** Traces, spend and the audit trail. */
@@ -82,7 +87,10 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
   const workspaces = new Workspaces(opts.db);
   const orchestrator = new Orchestrator(opts.db, engine, connections, bus, opts.orchestrator);
   const insights = new Insights(opts.db);
-  const triggers = new Triggers(opts.db, orchestrator);
+  const publicUrl = opts.notifications?.publicUrl ?? opts.plugins?.publicUrl ?? "http://localhost:8787";
+  configureCause({ key: Buffer.from(hkdfSync("sha256", opts.masterKey, "conclave", "trigger-cause-key", 32)), publicUrl });
+  const triggers = new Triggers(opts.db, orchestrator, connections, registry, { publicUrl, masterKey: opts.masterKey });
+  const channels = new Channels(opts.db, connections, registry, orchestrator, { publicUrl, masterKey: opts.masterKey });
   const policies = new Policies(opts.db);
   const otel = opts.otel ? new OtelExporter(opts.db, insights, opts.otel) : undefined;
   const mfa = new SecondFactors(opts.db, vault, opts.webauthn ?? { rpId: "localhost", rpName: "Conclave", origins: ["http://localhost:8787"] });
@@ -91,12 +99,11 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
   const devices = new Devices(opts.db, bridgeSigningKey(opts.masterKey));
   const notifier = new Notifier(opts.db, bus, vault, { ...(opts.fetch ? { fetch: opts.fetch } : {}), ...opts.notifications });
   const plugins = new Plugins(opts.db, new McpDirectory(opts.plugins?.registry === undefined ? DEFAULT_REGISTRY : opts.plugins.registry, opts.fetch));
-  const oauth = new OAuthFlows(opts.plugins?.publicUrl ?? opts.notifications?.publicUrl ?? "http://localhost:8787", opts.fetch);
+  const oauth = new OAuthFlows(opts.plugins?.publicUrl ?? opts.notifications?.publicUrl ?? "http://localhost:8787", opts.fetch, opts.plugins?.hostId);
   connections.oauth = oauth;
 
   let worker: EngineWorker | undefined;
   let healthTimer: NodeJS.Timeout | undefined;
-  let triggerTimer: NodeJS.Timeout | undefined;
   let owner: Actor | undefined;
 
   return {
@@ -109,6 +116,7 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
     workspaces,
     orchestrator,
     triggers,
+    channels,
     policies,
     insights,
     accounts,
@@ -141,10 +149,10 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
     startBackground(workerOpts = {}) {
       relay.start();
       notifier.start();
+      channels.start(bus);
       otel?.start();
-      // Schedules are checked twice a minute; each one moves its own clock before it starts anything.
-      triggerTimer = setInterval(() => void triggers.fireDue().catch(() => {}), 30_000);
-      triggerTimer.unref?.();
+      // Schedules, kept events and sources that poll. Each schedule moves its own clock before it starts anything.
+      triggers.start();
       worker = engine.startWorker(orchestrator.advance, workerOpts);
       const every = workerOpts.healthCheckMs ?? 10 * 60_000;
       if (every > 0) {
@@ -157,10 +165,11 @@ export async function createConclave(opts: ConclaveOptions): Promise<Conclave> {
 
     async stop() {
       clearInterval(healthTimer);
-      clearInterval(triggerTimer);
+      await triggers.stop();
       await worker?.stop();
       otel?.stop();
       await notifier.stop();
+      await channels.stop();
       await relay.stop();
     },
   };

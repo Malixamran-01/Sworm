@@ -153,10 +153,31 @@ describe("policies on a running task (SRS 4.12)", () => {
     const conn = await h.conclave.connections.create(h.actor, { moduleId: "test/outbox", name: "Outbox", values: {} });
     await h.conclave.workspaces.assignRole(h.actor, h.workspaceId, "searcher", { connectionId: conn.id, model: "post" });
 
-    const refused = await start(h.workspaceId, h.taskTypeId, { topic: "Heat pumps" });
-    expect(refused.status).toBe("failed");
-    expect(refused.error).toMatch(/can change things outside Conclave, so a person approves first/);
+    // "Ask first" pauses the step and asks in the inbox; nothing is posted until a person allows it.
+    const asking = await start(h.workspaceId, h.taskTypeId, { topic: "Heat pumps" });
+    expect(asking.status).toBe("waiting");
     expect(posted).toEqual([]);
+    const [rule] = await h.conclave.db.query<{ id: string; title: string; body: string }>(`select id, title, body from approvals where run_id = $1 and kind = 'rule'`, [asking.id]);
+    expect(rule!.body).toMatch(/can change things outside Conclave, so a person approves first/);
+    const [item] = await h.conclave.db.query<{ action: string }>(`select action from inbox_items where approval_id = $1`, [rule!.id]);
+    expect(item!.action).toBe("approve");
+    // Rejecting it fails the step with the person's reason, and still posts nothing.
+    await h.conclave.orchestrator.decide(h.actor, rule!.id, { decision: "reject", note: "Not this week" });
+    await h.settle();
+    const refused = await h.conclave.orchestrator.get(h.actor, asking.id);
+    expect(refused.status).toBe("failed");
+    expect(refused.error).toMatch(/Not allowed by a person: Not this week/);
+    expect(posted).toEqual([]);
+
+    // Allowing it runs the step, and the trace records why it was allowed.
+    const second = await start(h.workspaceId, h.taskTypeId, { topic: "Heat pumps" });
+    const [again] = await h.conclave.db.query<{ id: string }>(`select id from approvals where run_id = $1 and kind = 'rule'`, [second.id]);
+    await h.conclave.orchestrator.decide(h.actor, again!.id, { decision: "approve" });
+    await h.settle();
+    expect(posted.map((p) => p.name)).toEqual(["post"]);
+    const allowed = (await h.conclave.insights.trace(h.actor, second.id)).spans.find((s) => s.kind === "tool")!;
+    expect(allowed.policy!.reason).toMatch(/A person allowed it for this step/);
+    posted.length = 0;
 
     // The same connection's read-only tool needs nothing.
     await h.conclave.workspaces.assignRole(h.actor, h.workspaceId, "searcher", { connectionId: conn.id, model: "search" });
@@ -169,6 +190,8 @@ describe("policies on a running task (SRS 4.12)", () => {
     expect((await start(h.workspaceId, h.taskTypeId, { topic: "Heat pumps" })).status).toBe("waiting");
     expect(posted.map((p) => p.name)).toEqual(["search", "post"]);
     expect((await h.conclave.insights.audit(h.actor, { area: "policy" })).entries).toHaveLength(1);
+    // What the write sent only repeats the brief, so the write journal keeps nothing to match echoes against.
+    expect(await h.conclave.db.query(`select 1 from outbound_writes`)).toEqual([]);
   });
 
   it("lets a sensitive tool run after a person approved an earlier step of the task", async () => {

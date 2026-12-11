@@ -1,0 +1,18 @@
+{
+  "name": "@conclave/module-email",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Channel for email: results and approvals go out over SMTP, and emails forwarded by an inbound-mail service start tasks and answer approvals.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@conclave/contract": "*",
+    "@conclave/module-sdk": "*",
+    "nodemailer": "^10.3.1"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
+  }
+}

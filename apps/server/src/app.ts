@@ -13,6 +13,7 @@ import type { SamlSignIn } from "./auth/saml";
 import { registerRealtime } from "./realtime";
 import { authRoutes } from "./routes/auth";
 import { gatewayRoutes } from "./routes/gateway";
+import { channelRoutes } from "./routes/channels";
 import { hookRoutes } from "./routes/hooks";
 import { orgRoutes } from "./routes/org";
 import { notificationRoutes } from "./routes/notifications";
@@ -115,6 +116,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   runnerRoutes(app);
   notificationRoutes(app, conclave);
   hookRoutes(app, conclave);
+  channelRoutes(app, conclave);
   gatewayRoutes(app, conclave);
   (opts.bridge ?? new BridgeHub()).routes(app, conclave);
   registerRealtime(app, conclave);

@@ -4,6 +4,7 @@ import a2a from "@conclave/module-a2a";
 import anthropic from "@conclave/module-anthropic";
 import { cliAgent } from "@conclave/module-cli-agent";
 import ollama from "@conclave/module-ollama";
+import chatgptPlan from "@conclave/module-chatgpt-plan";
 import { LocalModels, localModels } from "@conclave/module-local-models";
 import mcp from "@conclave/module-mcp";
 import httpApi from "@conclave/module-http-api";
@@ -11,6 +12,12 @@ import mockModel from "@conclave/module-mock-model";
 import n8n from "@conclave/module-n8n";
 import { notesModule } from "@conclave/module-notes";
 import searchEndpoint from "@conclave/module-search-endpoint";
+import slack from "@conclave/module-slack";
+import telegram from "@conclave/module-telegram";
+import github from "@conclave/module-github";
+import feed from "@conclave/module-feed";
+import signedWebhook from "@conclave/module-signed-webhook";
+import email from "@conclave/module-email";
 import openaiCompatible from "@conclave/module-openai-compatible";
 import { remoteDock } from "@conclave/module-remote-dock";
 import { ed25519Signer } from "@conclave/module-sdk";
@@ -23,7 +30,24 @@ import { SamlSignIn, samlFromEnv } from "./auth/saml";
 import { loadConfig } from "./config";
 import { loadInstalledModules } from "./modules";
 import { ModuleUploads } from "./uploads";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+
+/** This server's stable, opaque id for Sign in with ChatGPT: made once, kept in the data folder. */
+function hostIdIn(dataDir: string): string {
+  const file = join(dataDir, "chatgpt-host-id");
+  try {
+    const id = readFileSync(file, "utf8").trim();
+    if (/^urn:uuid:[0-9a-f-]{36}$/.test(id)) return id;
+  } catch {
+    /* not made yet */
+  }
+  const id = `urn:uuid:${randomUUID()}`;
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(file, id, { mode: 0o600 });
+  return id;
+}
 
 const config = loadConfig();
 const db = await createDb(config.databaseUrl);
@@ -34,9 +58,9 @@ const remoteSigner = ed25519Signer(remoteSigningKey(config.masterKey));
 const local = new LocalModels({ modelsDir: config.modelsDir, enabled: config.localModels, quotaBytes: config.modelsQuotaBytes, concurrency: config.localConcurrency });
 const conclave = await createConclave({
   db,
-  modules: [anthropic, openaiCompatible, ollama, localModels(local), mcp, httpApi, mockModel, cliAgent({ allowed: config.cliAgents }), a2a, n8n, notesModule({ baseDir: config.knowledgeDir }), searchEndpoint, webhookWorkflow, remoteDock({ signer: remoteSigner }), sidecarDock({ allowed: config.sidecars }), bridgeDock(bridge)],
+  modules: [anthropic, openaiCompatible, chatgptPlan, ollama, localModels(local), mcp, httpApi, mockModel, cliAgent({ allowed: config.cliAgents }), a2a, n8n, notesModule({ baseDir: config.knowledgeDir }), searchEndpoint, webhookWorkflow, slack, telegram, email, github, feed, signedWebhook, remoteDock({ signer: remoteSigner }), sidecarDock({ allowed: config.sidecars }), bridgeDock(bridge)],
   orchestrator: { publicUrl: config.publicUrl },
-  plugins: { registry: config.mcpRegistry, publicUrl: config.publicUrl },
+  plugins: { registry: config.mcpRegistry, publicUrl: config.publicUrl, hostId: hostIdIn(config.dataDir) },
   masterKey: config.masterKey,
   signupDomains: config.signupDomains,
   ...(config.otlp ? { otel: config.otlp } : {}),

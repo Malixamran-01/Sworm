@@ -185,7 +185,10 @@ function targetFetch(target: Extract<Target, { kind: "stdio" }>, base: typeof fe
 
 function localEnv(): Record<string, string> {
   const env: Record<string, string> = { CONCLAVE_CMP: "1" };
-  for (const k of ["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG", "TZ"]) if (process.env[k]) env[k] = process.env[k]!;
+  // Enough for a target to find and start the programs installed here (on Windows, PATHEXT turns "claude" into claude.cmd),
+  // and nothing else of this computer's environment: no keys or tokens.
+  const keep = ["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LANG", "TZ", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+  for (const k of keep) if (process.env[k]) env[k] = process.env[k]!;
   return env;
 }
 

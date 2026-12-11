@@ -9,7 +9,7 @@ import { useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import { useWorkspaceCan } from "../../lib/auth";
 import { money } from "../../lib/format";
-import { ErrorNote, HoverCard, Meter, MenuButton } from "../../ui";
+import { Loader, ErrorNote, HoverCard, Meter, MenuButton } from "../../ui";
 import {
   ActivityIcon,
   GearIcon,
@@ -44,7 +44,13 @@ export function WorkspaceLayout() {
   const canEdit = useWorkspaceCan(ws.data, "workspace:edit");
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  if (ws.isLoading) return <p className="px-8 py-6 text-muted">Loading…</p>;
+  if (ws.isLoading)
+    return (
+      <p className="px-8 py-6 flex items-center gap-2 text-muted">
+        <Loader size={14} />
+        Loading…
+      </p>
+    );
   if (ws.error || !ws.data) {
     return (
       <div className="px-8 py-6">

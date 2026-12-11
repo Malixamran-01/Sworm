@@ -7,6 +7,7 @@ import { useWorkspaceCan } from "../../../lib/auth";
 import { money } from "../../../lib/format";
 import { Button, ChoiceMenu, cx, ErrorNote } from "../../../ui";
 import { PlusIcon } from "../../../ui/icons";
+import { useKept } from "../../../lib/kept";
 
 /**
  * The composer. Folded, it is one line that says what it does; opened, it is the brief, the estimate and Run.
@@ -16,11 +17,21 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
   const navigate = useNavigate();
   const canRun = useWorkspaceCan(ws, "task:run");
   const qc = useQueryClient();
-  const [typeId, setTypeId] = useState(ws.taskTypes[0]?.id ?? "");
+  // The workflow chosen, what was typed and whether the composer was open stay put while you look elsewhere.
+  const [typeId, setTypeId] = useKept(
+    `task:workflow:${ws.id}`,
+    ws.taskTypes[0]?.id ?? "",
+  );
   const taskType = ws.taskTypes.find((t) => t.id === typeId) ?? ws.taskTypes[0];
-  const [brief, setBrief] = useState<Record<string, string>>({});
-  const [showNotes, setShowNotes] = useState(false);
-  const [open, setOpen] = useState(() => location.hash === "#new-task");
+  const [brief, setBrief, clearBrief] = useKept<Record<string, string>>(
+    `task:brief:${ws.id}`,
+    {},
+  );
+  const [showNotes, setShowNotes] = useKept(`task:notes-open:${ws.id}`, false);
+  const [open, setOpen] = useKept(`task:composer-open:${ws.id}`, false);
+  useEffect(() => {
+    if (location.hash === "#new-task") setOpen(true);
+  }, [setOpen]);
   const mainRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (open) mainRef.current?.focus();
@@ -28,8 +39,13 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key.toLowerCase() !== "n" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (e.key.toLowerCase() !== "n" || e.metaKey || e.ctrlKey || e.altKey)
+        return;
+      if (
+        t &&
+        (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+      )
+        return;
       e.preventDefault();
       setOpen(true);
     };
@@ -41,6 +57,13 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
       window.removeEventListener("hashchange", onHash);
     };
   }, []);
+  // The draft keeps what was typed for every workflow, so switching back loses nothing, but only the
+  // chosen workflow's own fields are sent: another workflow's fields would be refused as unknown.
+  const fieldKeys = (taskType?.inputFields ?? []).map((f) => f.key).join("\n");
+  const own = (b: Record<string, string>) => {
+    const keys = new Set(fieldKeys.split("\n"));
+    return Object.fromEntries(Object.entries(b).filter(([k]) => keys.has(k)));
+  };
   const [debounced, setDebounced] = useState(brief);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(brief), 400);
@@ -48,16 +71,19 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
   }, [brief]);
 
   const estimate = useQuery({
-    queryKey: ["estimate", ws.id, taskType?.id, cleanBrief(debounced)],
-    queryFn: () => api.estimate(ws.id, taskType!.id, cleanBrief(debounced)),
+    queryKey: ["estimate", ws.id, taskType?.id, cleanBrief(own(debounced))],
+    queryFn: () =>
+      api.estimate(ws.id, taskType!.id, cleanBrief(own(debounced))),
     enabled: !!taskType,
   });
   const start = useMutation({
-    mutationFn: () => api.startTask(ws.id, taskType!.id, cleanBrief(brief)),
+    mutationFn: () =>
+      api.startTask(ws.id, taskType!.id, cleanBrief(own(brief))),
     onSuccess: (run) => {
       qc.setQueryData(["task", run.id], run);
       void qc.invalidateQueries({ queryKey: ["tasks", ws.id] });
-      setBrief({});
+      clearBrief();
+      setShowNotes(false);
       setOpen(false);
       void navigate({ to: `/workspaces/${ws.id}/tasks/${run.id}` });
     },
@@ -68,13 +94,21 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
   const shortFields = rest.filter((f) => f.type === "text");
   const longFields = rest.filter((f) => f.type === "longtext");
   // Only roles that required steps call must have a node; optional steps are skipped without one.
-  const requiredRoles = new Set(taskType.steps.flatMap((s) => ("role" in s && !s.optional && !s.disabled ? [s.role] : [])));
-  const unfilled = ws.roles.filter((r) => requiredRoles.has(r.key) && (!r.connectionId || !r.model));
+  const requiredRoles = new Set(
+    taskType.steps.flatMap((s) =>
+      "role" in s && !s.optional && !s.disabled ? [s.role] : [],
+    ),
+  );
+  const unfilled = ws.roles.filter(
+    (r) => requiredRoles.has(r.key) && (!r.connectionId || !r.model),
+  );
   const asksYou = taskType.steps.some((s) => s.kind === "approval");
-  const set = (key: string, value: string) => setBrief((b) => ({ ...b, [key]: value }));
-  const ready = canRun && main && (brief[main.key] ?? "").trim() && unfilled.length === 0;
+  const set = (key: string, value: string) =>
+    setBrief((b) => ({ ...b, [key]: value }));
+  const ready =
+    canRun && main && (brief[main.key] ?? "").trim() && unfilled.length === 0;
 
-  const dirty = Object.values(brief).some((v) => v.trim());
+  const dirty = Object.values(own(brief)).some((v) => v.trim());
   if (!open) {
     return (
       <section id="new-task" aria-label="New task">
@@ -86,8 +120,14 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
           <span className="text-accent-ink">
             <PlusIcon />
           </span>
-          <span className="flex-1">{canRun ? `Start a task in ${ws.name}` : "Your role here can read tasks but not run them"}</span>
-          <kbd className="rounded border border-line px-1.5 text-[11px] text-muted">N</kbd>
+          <span className="flex-1">
+            {canRun
+              ? `Start a task in ${ws.name}`
+              : "Your role here can read tasks but not run them"}
+          </span>
+          <kbd className="rounded border border-line px-1.5 text-[11px] text-muted">
+            N
+          </kbd>
         </button>
       </section>
     );
@@ -108,10 +148,18 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
           label="Workflow"
           value={taskType.id}
           onChange={setTypeId}
-          options={ws.taskTypes.map((t) => ({ value: t.id, label: t.name, description: `${t.steps.length} steps` }))}
+          options={ws.taskTypes.map((t) => ({
+            value: t.id,
+            label: t.name,
+            description: `${t.steps.length} steps`,
+          }))}
         />
         <span className="flex-1" />
-        <button type="button" onClick={() => setOpen(false)} className="h-8 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-raised hover:text-ink">
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="h-8 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-raised hover:text-ink"
+        >
           {dirty ? "Fold, keep draft" : "Close"}
         </button>
       </div>
@@ -127,7 +175,8 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
             value={brief[main.key] ?? ""}
             onChange={(e) => set(main.key, e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready) start.mutate();
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready)
+                start.mutate();
             }}
             placeholder={main.placeholder ?? main.label}
             className="resize-none rounded-lg border border-line bg-raised px-3 py-2.5 text-[15px] leading-6 text-ink transition-colors outline-none placeholder:text-muted hover:border-line-strong focus:border-accent-ink"
@@ -163,7 +212,10 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
             type="button"
             onClick={() => setShowNotes((s) => !s)}
             aria-expanded={showNotes}
-            className={cx("h-8 rounded-lg border border-line px-3 text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink", showNotes ? "bg-raised-2" : "bg-raised")}
+            className={cx(
+              "h-8 rounded-lg border border-line px-3 text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink",
+              showNotes ? "bg-raised-2" : "bg-raised",
+            )}
           >
             {showNotes ? "Hide " : "Add "}
             {longFields.map((f) => f.label.toLowerCase()).join(", ")}
@@ -171,19 +223,33 @@ export function NewTaskCard({ ws }: { ws: WorkspaceDetailDto }) {
         ) : null}
         <span className="flex-1" />
         <span className="font-mono text-xs text-muted" aria-live="polite">
-          {estimate.data ? `≈ ${money(estimate.data.medianUsd)}–${money(estimate.data.p90Usd)}` : "Estimating…"}
+          {estimate.data
+            ? `≈ ${money(estimate.data.medianUsd)}–${money(estimate.data.p90Usd)}`
+            : "Estimating…"}
           {estimate.data?.confidence === "none" ? " (rough)" : ""}
-          {estimate.data?.medianSeconds ? ` · ${Math.max(1, Math.round(estimate.data.medianSeconds / 60))} min` : ""}
+          {estimate.data?.medianSeconds
+            ? ` · ${Math.max(1, Math.round(estimate.data.medianSeconds / 60))} min`
+            : ""}
           {asksYou ? " · asks you before delivering" : ""}
         </span>
-        <Button variant="primary" disabled={!ready || start.isPending} onClick={() => start.mutate()}>
+        <Button
+          variant="primary"
+          disabled={!ready || start.isPending}
+          onClick={() => start.mutate()}
+        >
           {start.isPending ? "Starting…" : "Start task"}
         </Button>
       </div>
-      {!canRun ? <p className="m-0 text-[13px] text-muted">Your role here can read tasks but not run them</p> : null}
+      {!canRun ? (
+        <p className="m-0 text-[13px] text-muted">
+          Your role here can read tasks but not run them
+        </p>
+      ) : null}
       {unfilled.length > 0 ? (
         <p className="m-0 text-[13px] text-warn-ink">
-          {unfilled.map((r) => r.name).join(", ")} {unfilled.length === 1 ? "has" : "have"} no model yet. <Link to={`/workspaces/${ws.id}/team`}>Choose one in Team</Link>.
+          {unfilled.map((r) => r.name).join(", ")}{" "}
+          {unfilled.length === 1 ? "has" : "have"} no model yet.{" "}
+          <Link to={`/workspaces/${ws.id}/team`}>Choose one in Team</Link>.
         </p>
       ) : null}
       <ErrorNote error={start.error} />

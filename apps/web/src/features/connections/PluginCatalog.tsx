@@ -12,7 +12,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { moduleLook } from "../../lib/palette";
 import {
@@ -28,7 +28,9 @@ import {
   Tile,
 } from "../../ui";
 import { LocalModelsConnect, OllamaPanel } from "./LocalModels";
+import { PlanBridgeSetup } from "./PlanBridgeSetup";
 import { Mark, SHELF_MARK, type MarkName } from "../../ui/marks";
+import { useForgetKept, useKept, useKeptFields } from "../../lib/kept";
 
 type Source = "featured" | "custom" | "directory";
 
@@ -343,9 +345,14 @@ function Connect({
 }) {
   const qc = useQueryClient();
   const look = lookOf(p);
-  const [name, setName] = useState(p.name);
-  const [entered, setEntered] = useState<Record<string, string>>({});
-  const [limit, setLimit] = useState("");
+  const forget = useForgetKept();
+  // What was typed stays if the window closes or you look elsewhere, except keys and tokens.
+  const [name, setName] = useKept(`connect:${p.id}:name`, p.name);
+  const [entered, setEntered] = useKeptFields(
+    `connect:${p.id}:values`,
+    p.fields.filter((f) => f.type === "secret").map((f) => f.key),
+  );
+  const [limit, setLimit] = useKept(`connect:${p.id}:limit`, "");
   const [result, setResult] = useState<{
     ok: boolean;
     message: string;
@@ -356,6 +363,14 @@ function Connect({
   useEffect(() => first.current?.focus(), []);
   const oauthApi = p.kind === "api" && p.auth === "oauth";
   const local = p.moduleId === "conclave/local-models";
+  // A coding tool on the person's own plan: the setup steps pick the device, so there is no field to type it in.
+  const planBridge =
+    p.moduleId === "conclave/bridge" && p.values.plan === "yes";
+  const setDevice = useCallback(
+    (name: string) =>
+      setEntered((v) => (v.device === name ? v : { ...v, device: name })),
+    [],
+  );
   const ollama = p.moduleId === "conclave/ollama";
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
@@ -397,7 +412,10 @@ function Connect({
     onSuccess: (r) => {
       setResult(r);
       void qc.invalidateQueries({ queryKey: ["connections"] });
-      if (r.ok && r.conn) onDone(r.conn);
+      if (r.ok && r.conn) {
+        forget(`connect:${p.id}:`);
+        onDone(r.conn);
+      }
     },
   });
   const signIn = useMutation({
@@ -408,7 +426,10 @@ function Connect({
     onSuccess: (r) => {
       setResult(r);
       void qc.invalidateQueries({ queryKey: ["connections"] });
-      if (r.ok) onDone(r.conn);
+      if (r.ok) {
+        forget(`connect:${p.id}:`);
+        onDone(r.conn);
+      }
     },
   });
   const remove = useMutation({
@@ -421,13 +442,15 @@ function Connect({
 
   const busy = save.isPending || signIn.isPending;
   const action =
-    p.auth === "oauth"
-      ? `Sign in with ${p.name}`
-      : local
-        ? picked.size
-          ? `Connect ${picked.size} model${picked.size === 1 ? "" : "s"}`
-          : "Pick at least one model"
-        : "Save and test";
+    p.id === "chatgpt-plan"
+      ? "Sign in with ChatGPT"
+      : p.auth === "oauth"
+        ? `Sign in with ${p.name}`
+        : local
+          ? picked.size
+            ? `Connect ${picked.size} model${picked.size === 1 ? "" : "s"}`
+            : "Pick at least one model"
+          : "Save and test";
 
   return (
     <form
@@ -485,6 +508,17 @@ function Connect({
             {p.description}
           </p>
         ) : null}
+        {planBridge || PLAN_STEPS[p.id] ? (
+          <PlanNote steps={PLAN_STEPS[p.id] ?? []}>
+            {planBridge ? (
+              <PlanBridgeSetup
+                target={String(p.values.target ?? "claude-plan")}
+                device={entered.device ?? ""}
+                onDevice={setDevice}
+              />
+            ) : null}
+          </PlanNote>
+        ) : null}
         <p className="m-0 rounded-lg border border-line bg-raised px-3 py-2.5 text-[13px] leading-5 text-ink-2">
           {FREE.has(p.moduleId)
             ? "Its models can fill roles in any workspace, at no cost per call"
@@ -536,7 +570,7 @@ function Connect({
             />
           </Field>
         )}
-        {p.fields.map((f: PluginFieldDto, i) => (
+        {(planBridge ? [] : p.fields).map((f: PluginFieldDto, i) => (
           <Field
             key={f.key}
             label={`${f.label}${f.required ? "" : " (optional)"}`}
@@ -579,7 +613,7 @@ function Connect({
             onModels={(v) => setEntered((e) => ({ ...e, models: v }))}
           />
         ) : null}
-        {FREE.has(p.moduleId) ? null : (
+        {FREE.has(p.moduleId) || planBridge ? null : (
           <Field
             label="Monthly limit (optional)"
             htmlFor="plugin-limit"
@@ -597,9 +631,11 @@ function Connect({
         {p.auth === "none" &&
         !p.fields.some((f) => f.type === "secret") ? null : (
           <p className="m-0 text-xs text-muted">
-            {p.auth === "oauth"
-              ? `A window opens at ${p.publisher} to sign in. Conclave keeps the access it grants encrypted, renews it, and never shares it when you publish`
-              : "Keys are encrypted at rest, never shown again, and never shared when you publish"}
+            {p.id === "chatgpt-plan"
+              ? "A window opens at chatgpt.com. Requests count against your plan's own limits, so nothing is charged here"
+              : p.auth === "oauth"
+                ? `A window opens at ${p.publisher} to sign in. Conclave keeps the access it grants encrypted, renews it, and never shares it when you publish`
+                : "Keys are encrypted at rest, never shown again, and never shared when you publish"}
           </p>
         )}
         {p.source === "custom" ? (
@@ -665,7 +701,11 @@ function Connect({
             type="submit"
             variant="primary"
             className="flex-1"
-            disabled={busy || (local && !picked.size && !result)}
+            disabled={
+              busy ||
+              (local && !picked.size && !result) ||
+              (planBridge && !entered.device)
+            }
           >
             {busy
               ? p.auth === "oauth"
@@ -678,6 +718,59 @@ function Connect({
         )}
       </div>
     </form>
+  );
+}
+
+/** How to connect each "your plan" entry, in the order a person does it. */
+const PLAN_STEPS: Record<string, string[]> = {
+  "chatgpt-plan": [
+    "Sign in with your ChatGPT account in the window that opens, and allow Conclave to use your plan",
+    "Works when Conclave runs on this computer. On a shared server, use an OpenAI API key instead",
+  ],
+};
+
+/** What "your plan" means, and the steps to connect it. */
+function PlanNote({
+  steps,
+  children,
+}: {
+  steps: string[];
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-line bg-raised p-4">
+      <p className="m-0 flex items-start gap-2 text-[13px] text-ink">
+        <Mark
+          name="people"
+          size={16}
+          className="mt-0.5 shrink-0 text-accent-ink"
+        />
+        <span>
+          Uses your own plan, no API key. It is yours alone: only tasks you
+          start run on it, and your teammates' tasks never do, so one plan is
+          never shared across the team
+        </span>
+      </p>
+      {children}
+      <ol
+        className={cx(
+          "m-0 flex list-none flex-col gap-2 p-0",
+          !steps.length && "hidden",
+        )}
+      >
+        {steps.map((t, i) => (
+          <li
+            key={t}
+            className="flex items-start gap-2.5 text-[13px] text-ink-2"
+          >
+            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full border border-line font-mono text-[11px] text-muted">
+              {i + 1}
+            </span>
+            <span>{t}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -927,10 +1020,13 @@ export function PluginCatalog({
   onManual?: () => void;
   title?: string;
 }) {
-  const [source, setSource] = useState<Source>("featured");
-  const [shelf, setShelf] = useState<PluginCategory | null>(null);
-  const [typed, setTyped] = useState("");
-  const [q, setQ] = useState("");
+  const [source, setSource] = useKept<Source>("catalogue:source", "featured");
+  const [shelf, setShelf] = useKept<PluginCategory | null>(
+    "catalogue:shelf",
+    null,
+  );
+  const [typed, setTyped] = useKept("catalogue:search", "");
+  const [q, setQ] = useState(typed.trim());
   const [open, setOpen] = useState<PluginDto | null>(initial ?? null);
   const [adding, setAdding] = useState(false);
   const search = useRef<HTMLInputElement>(null);

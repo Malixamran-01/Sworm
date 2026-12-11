@@ -125,6 +125,25 @@ describe("command-line agent", () => {
     await expect(make({ preset: "nope" }).ports.agent!.startRun({ text: "x" }, testCallContext())).rejects.toMatchObject({ code: "invalid_request" });
     await expect(make({ preset: "custom", command, workdir: join(dir, "missing") }).ports.agent!.startRun({ text: "x" }, testCallContext())).rejects.toMatchObject({ code: "not_found" });
     expect(splitWords(`"C:\\Program Files\\node.exe" run 'two words' x`)).toEqual(["C:\\Program Files\\node.exe", "run", "two words", "x"]);
-    expect(Object.keys(PRESETS)).toEqual(["claude-code", "codex", "custom"]);
+    expect(Object.keys(PRESETS)).toEqual(["claude-code", "codex", "copilot", "custom"]);
+  });
+
+  it("gives Copilot its task in a file it is pointed at, never on the command line, and removes it after", async () => {
+    const events = await runTask(make({ preset: "copilot", command }, {}, { ownDevice: true }), "Tidy the harbour notes\nplease");
+    expect(events.at(-1)).toMatchObject({ type: "completed" });
+    const s = seen();
+    expect(s.args.join(" ")).not.toContain("Tidy");
+    const at = s.args.indexOf("--add-dir");
+    expect(at).toBeGreaterThan(0);
+    const taskDir = s.args[at + 1]!;
+    expect(s.args).toContain("-p");
+    // The folder with TASK.md is gone once the run ends.
+    expect(() => readFileSync(join(taskDir, "TASK.md"), "utf8")).toThrow();
+  });
+
+  it("a Local Bridge target made for one tool runs that tool without being told", () => {
+    const manifest = cliAgent({ ownDevice: true, preset: "codex" }).manifest;
+    expect(manifest.config.find((f) => f.key === "preset")).toMatchObject({ default: "codex", required: false });
   });
 });
+

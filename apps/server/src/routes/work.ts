@@ -1,5 +1,5 @@
 import { PLUGIN_CATEGORIES, type PluginCategory, type WorkspaceDetailDto } from "@conclave/contract";
-import { Logos, type Conclave, type LogoKind } from "@conclave/core";
+import { Logos, readFile, workspaceOfFile, type Conclave, type LogoKind } from "@conclave/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { param, principal, workspaceOfApproval, workspaceOfTask } from "../auth/guard";
@@ -154,7 +154,7 @@ export function workRoutes(app: FastifyInstance, conclave: Conclave) {
       .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
       .send(logo.body);
   });
-  app.get("/v1/plugins/meta", connRead0, async () => ({ directory: conclave.plugins.directory.enabled, redirectUri: conclave.oauth.redirectUri }));
+  app.get("/v1/plugins/meta", connRead0, async () => ({ directory: conclave.plugins.directory.enabled, redirectUri: conclave.oauth.redirectUri, chatgptPlan: !!conclave.oauth.loopback }));
   app.post("/v1/plugins", connManage0, async (req, reply) => reply.code(201).send(await conclave.plugins.addCustom(principal(req), schemas.customPlugin.parse(req.body))));
   app.delete("/v1/plugins/:id", connManage0, async (req, reply) => {
     await conclave.plugins.removeCustom(principal(req), (req.params as { id: string }).id);
@@ -168,12 +168,13 @@ export function workRoutes(app: FastifyInstance, conclave: Conclave) {
     return conclave.oauth.start(actor, id, await conclave.connections.oauthTarget(actor, id));
   });
   app.get("/v1/oauth/callback", { config: { guard: { auth: "public" as const } } }, async (req, reply) => {
-    const q = req.query as { state?: string; code?: string; error?: string; error_description?: string };
+    const q = req.query as { state?: string; code?: string; error?: string; error_description?: string; client_id?: string };
     let result: { ok: boolean; id: string | null; message: string };
     try {
+      if (q.error === "access_denied") throw new Error("Sign-in was cancelled, so nothing changed.");
       if (q.error) throw new Error(q.error_description || q.error);
       if (!q.state || !q.code) throw new Error("The service did not send a sign-in code.");
-      const done = await conclave.oauth.finish(q.state, q.code);
+      const done = await conclave.oauth.finish(q.state, q.code, q.client_id);
       const target = await conclave.connections.oauthTarget(done.actor, done.connectionId);
       await conclave.connections.writeSecrets(done.actor, done.connectionId, done.secrets, target.moduleId === "conclave/mcp" ? { auth: "oauth" } : {});
       const test = await conclave.connections.test(done.actor, done.connectionId);
@@ -265,8 +266,34 @@ export function workRoutes(app: FastifyInstance, conclave: Conclave) {
     z.object({ mode: z.literal("interval"), everyMinutes: z.number() }),
     z.object({ mode: z.literal("daily"), at: z.string().max(5), timeZone: z.string().max(64), days: z.array(z.number().int().min(0).max(6)).max(7).optional() }),
   ]);
-  const triggerCreate = z.object({ name: z.string().min(1).max(120), kind: z.enum(["schedule", "webhook"]), taskTypeId: uuid, schedule: schedule.optional(), brief: z.record(z.string(), z.string().max(20_000)).optional() });
-  const triggerPatch = z.object({ name: z.string().min(1).max(120).optional(), enabled: z.boolean().optional(), schedule: schedule.optional(), brief: z.record(z.string(), z.string().max(20_000)).optional() });
+  const condition = z.object({
+    path: z.string().max(200),
+    op: z.enum(["is", "is_not", "contains", "not_contains", "starts_with", "exists", "not_exists"]),
+    value: z.string().max(500).optional(),
+  });
+  const filter = z.object({ match: z.enum(["all", "any"]), conditions: z.array(condition).max(20) }).nullable();
+  const triggerOptions = z.object({ onePerSubject: z.boolean().optional(), allowBots: z.boolean().optional(), maxPerHour: z.number().int().min(1).max(600).optional(), holdRepeats: z.boolean().optional() });
+  const eventTypes = z.array(z.string().max(120)).max(20);
+  const triggerCreate = z.object({
+    name: z.string().min(1).max(120),
+    kind: z.enum(["schedule", "webhook", "event"]),
+    taskTypeId: uuid,
+    schedule: schedule.optional(),
+    brief: z.record(z.string(), z.string().max(20_000)).optional(),
+    connectionId: uuid.optional(),
+    eventTypes: eventTypes.optional(),
+    filter: filter.optional(),
+    options: triggerOptions.optional(),
+  });
+  const triggerPatch = z.object({
+    name: z.string().min(1).max(120).optional(),
+    enabled: z.boolean().optional(),
+    schedule: schedule.optional(),
+    brief: z.record(z.string(), z.string().max(20_000)).optional(),
+    eventTypes: eventTypes.optional(),
+    filter: filter.optional(),
+    options: triggerOptions.optional(),
+  });
   const triggerId = (req: FastifyRequest) => uuid.parse(param("triggerId")(req));
   type TriggerBody = Parameters<Conclave["triggers"]["create"]>[2];
   type TriggerPatch = Parameters<Conclave["triggers"]["update"]>[3];
@@ -283,6 +310,20 @@ export function workRoutes(app: FastifyInstance, conclave: Conclave) {
     return reply.code(204).send();
   });
   app.post("/v1/workspaces/:id/triggers/:triggerId/fire", inWs("task:run"), async (req, reply) => reply.code(201).send(await conclave.triggers.fireNow(principal(req), wsParam(req), triggerId(req))));
+  // What each kept event did for a trigger, a dry run with the latest event or the sample, and starting one again.
+  app.get("/v1/workspaces/:id/triggers/:triggerId/events", inWs("workspace:read"), async (req) => conclave.triggers.events(principal(req), wsParam(req), triggerId(req)));
+  app.post("/v1/workspaces/:id/triggers/:triggerId/test", inWs("workspace:read"), async (req) => conclave.triggers.test(principal(req), wsParam(req), triggerId(req)));
+  app.post("/v1/workspaces/:id/triggers/:triggerId/events/:eventId/replay", inWs("task:run"), async (req, reply) =>
+    reply.code(201).send(await conclave.triggers.replay(principal(req), wsParam(req), triggerId(req), uuid.parse(param("eventId")(req)))),
+  );
+  // Connections that send events, and pointing one at Conclave.
+  app.get("/v1/trigger-sources", { config: { guard: { auth: "user" } } }, async (req) => {
+    const p = principal(req);
+    return conclave.triggers.sources(p, await conclave.access.can(conclave.db, p, "connection:manage"));
+  });
+  app.post("/v1/trigger-sources/:connectionId/register", { config: { guard: { auth: "user", perm: "connection:manage" } } }, async (req) =>
+    conclave.triggers.register(principal(req), uuid.parse(param("connectionId")(req))),
+  );
 
   // ---------------------------------------------------------------- policies
   // What tasks may use (SRS 4.12). A workspace's editors set its rules; only the organisation's managers set rules for everyone.
@@ -309,6 +350,19 @@ export function workRoutes(app: FastifyInstance, conclave: Conclave) {
     return conclave.orchestrator.estimate(principal(req), wsParam(req), body.taskTypeId, body.brief);
   });
   app.get("/v1/tasks", { config: { guard: { auth: "user", perm: "workspace:read" } } }, async (req) => conclave.orchestrator.listActive(principal(req)));
+  // A file a step made. Only people who can see the task's workspace get the bytes.
+  const fileWs = (req: FastifyRequest, c: Conclave, p: ReturnType<typeof principal>) => workspaceOfFile(c.db, p.orgId, uuid.parse(param("id")(req)));
+  app.get("/v1/files/:id", { config: { guard: { auth: "user", perm: "workspace:read", workspace: fileWs } } }, async (req, reply) => {
+    const file = await readFile(conclave.db, principal(req).orgId, uuid.parse(param("id")(req)));
+    const download = (req.query as { download?: string } | undefined)?.download !== undefined;
+    return reply
+      .type(file.mimeType)
+      .header("cache-control", "private, max-age=86400, immutable")
+      .header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "default-src 'none'; sandbox")
+      .header("content-disposition", `${download ? "attachment" : "inline"}; filename="${file.name.replace(/"/g, "")}"`)
+      .send(file.data);
+  });
   app.get("/v1/tasks/:id", { config: { guard: { auth: "user", perm: "workspace:read", workspace: taskWs } } }, async (req) =>
     conclave.orchestrator.get(principal(req), uuid.parse(param("id")(req))),
   );

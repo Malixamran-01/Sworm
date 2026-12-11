@@ -92,12 +92,7 @@ export function Pill({
         className,
       )}
     >
-      {live ? (
-        <span
-          className="pulse h-1.5 w-1.5 rounded-full bg-current"
-          aria-hidden
-        />
-      ) : null}
+      {live ? <Loader size={12} /> : null}
       {children}
     </span>
   );
@@ -122,6 +117,30 @@ const STATUS: Record<string, { label: string; tone: Tone; glyph: Glyph }> = {
   unknown: { label: "Not tested", tone: "neutral", glyph: "idle" },
   off: { label: "Turned off", tone: "neutral", glyph: "off" },
 };
+
+/**
+ * Something is running: four dots that trade corners, in the colour of the
+ * text around it. Still, as four dots, when the person asks for less motion.
+ */
+export function Loader({
+  size = 16,
+  label,
+  className,
+}: {
+  size?: number;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cx("loader", className)}
+      style={{ width: Math.round(size * 0.8), margin: Math.round(size * 0.1) }}
+      {...(label
+        ? { role: "status", "aria-label": label }
+        : { "aria-hidden": true })}
+    />
+  );
+}
 
 export function StatusGlyph({
   glyph,
@@ -148,12 +167,7 @@ export function StatusGlyph({
         <circle cx="12" cy="12" r="2" fill="currentColor" />
       </svg>
     );
-  if (glyph === "run")
-    return (
-      <svg {...p} className="animate-spin [animation-duration:1.6s]">
-        <path d="M21 12a9 9 0 1 1-6.2-8.6" />
-      </svg>
-    );
+  if (glyph === "run") return <Loader size={size} />;
   if (glyph === "done")
     return (
       <svg {...p}>

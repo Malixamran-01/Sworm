@@ -6,32 +6,82 @@ import { useState } from "react";
 import { api } from "../../../lib/api";
 import { useWorkspaceCan } from "../../../lib/auth";
 import { ago, clock, money, stepLabel } from "../../../lib/format";
-import { CloseButton, cx, Drawer, Empty, HoverCard, Meter, MoreButton, railOf, StatusPill, StepRail, useContextMenu, type MenuItem } from "../../../ui";
+import {
+  CloseButton,
+  cx,
+  Drawer,
+  Empty,
+  HoverCard,
+  Meter,
+  MoreButton,
+  railOf,
+  StatusPill,
+  StepRail,
+  useContextMenu,
+  type MenuItem,
+} from "../../../ui";
 import { useWorkspace } from "../WorkspaceLayout";
 import { NewTaskCard } from "./NewTaskCard";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { TaskPanel } from "./TaskPanel";
+import { useKept } from "../../../lib/kept";
 
-type Group = { key: string; title: string; note?: string; match: (s: RunStatus) => boolean };
+type Group = {
+  key: string;
+  title: string;
+  note?: string;
+  match: (s: RunStatus) => boolean;
+};
 const GROUPS: Group[] = [
-  { key: "waiting", title: "Waiting on you", note: "Oldest first", match: (s) => s === "waiting" },
-  { key: "running", title: "Running", match: (s) => s === "running" || s === "queued" },
-  { key: "stopped", title: "Stopped", match: (s) => s === "failed" || s === "cancelled" },
-  { key: "done", title: "Finished", note: "Saved to the Library", match: (s) => s === "succeeded" },
+  {
+    key: "waiting",
+    title: "Waiting on you",
+    note: "Oldest first",
+    match: (s) => s === "waiting",
+  },
+  {
+    key: "running",
+    title: "Running",
+    match: (s) => s === "running" || s === "queued",
+  },
+  {
+    key: "stopped",
+    title: "Stopped",
+    match: (s) => s === "failed" || s === "cancelled",
+  },
+  {
+    key: "done",
+    title: "Finished",
+    note: "Saved to the Library",
+    match: (s) => s === "succeeded",
+  },
 ];
 const CLOSED_KEY = "conclave.tasks.closedGroups";
 
 function subline(t: RunSummaryDto): { text: string; bad?: boolean } {
-  if (t.status === "failed") return { text: t.error ? plainError(t.error).summary : "Stopped", bad: true };
-  if (t.status === "cancelled") return { text: `${t.taskTypeName} · cancelled` };
-  if (t.status === "succeeded") return { text: `${t.taskTypeName} · finished ${ago(t.finishedAt)}` };
+  if (t.status === "failed")
+    return {
+      text: t.error ? plainError(t.error).summary : "Stopped",
+      bad: true,
+    };
+  if (t.status === "cancelled")
+    return { text: `${t.taskTypeName} · cancelled` };
+  if (t.status === "succeeded")
+    return { text: `${t.taskTypeName} · finished ${ago(t.finishedAt)}` };
   const at = Math.min(t.stepsDone + 1, t.stepsTotal);
   const now = t.currentStep ? stepLabel(t.currentStep) : null;
-  if (t.status === "waiting") return { text: `${now ?? "Review"} · since ${clock(t.createdAt)}` };
+  if (t.status === "waiting")
+    return { text: `${now ?? "Review"} · since ${clock(t.createdAt)}` };
   return { text: `${now ? `${now} · ` : ""}step ${at} of ${t.stepsTotal}` };
 }
 
-const fullDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }) : "");
+const fullDate = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString(undefined, {
+        dateStyle: "full",
+        timeStyle: "short",
+      })
+    : "";
 
 function RailCard({ t }: { t: RunSummaryDto }) {
   const where =
@@ -62,7 +112,9 @@ function CostCard({ t }: { t: RunSummaryDto }) {
       </div>
       <Meter used={t.costUsd} of={t.budgetUsd} />
       <span>
-        Limit for this task <span className="font-mono">{money(t.budgetUsd)}</span>. It stops and asks before going over
+        Limit for this task{" "}
+        <span className="font-mono">{money(t.budgetUsd)}</span>. It stops and
+        asks before going over
       </span>
     </div>
   );
@@ -74,17 +126,27 @@ export function TasksTab() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const canRun = useWorkspaceCan(ws.data, "task:run");
-  const tasks = useQuery({ queryKey: ["tasks", workspaceId], queryFn: () => api.tasks(workspaceId) });
-  const [search, setSearch] = useState("");
+  const tasks = useQuery({
+    queryKey: ["tasks", workspaceId],
+    queryFn: () => api.tasks(workspaceId),
+  });
+  const [search, setSearch] = useKept(`tasks:search:${workspaceId}`, "");
   const [closed, setClosed] = useState<Record<string, boolean>>(() => {
     try {
-      return JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "{}") as Record<string, boolean>;
+      return JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "{}") as Record<
+        string,
+        boolean
+      >;
     } catch {
       return {};
     }
   });
   const [scheduling, setScheduling] = useState<RunSummaryDto | null>(null);
-  const cancel = useMutation({ mutationFn: (id: string) => api.cancelTask(id), onSuccess: () => void qc.invalidateQueries({ queryKey: ["tasks", workspaceId] }) });
+  const cancel = useMutation({
+    mutationFn: (id: string) => api.cancelTask(id),
+    onSuccess: () =>
+      void qc.invalidateQueries({ queryKey: ["tasks", workspaceId] }),
+  });
   const again = useMutation({
     mutationFn: async (t: RunSummaryDto) => {
       const full = await api.task(t.id);
@@ -96,22 +158,49 @@ export function TasksTab() {
     },
   });
 
-  const open = (id: string) => void navigate({ to: `/workspaces/${workspaceId}/tasks/${id}` });
+  const open = (id: string) =>
+    void navigate({ to: `/workspaces/${workspaceId}/tasks/${id}` });
   const menuFor = (t: RunSummaryDto): { title: string; items: MenuItem[] } => {
-    const active = t.status === "running" || t.status === "queued" || t.status === "waiting";
+    const active =
+      t.status === "running" || t.status === "queued" || t.status === "waiting";
     return {
       title: t.title,
       items: [
         { label: "Quick view", onSelect: () => open(t.id), hint: "Enter" },
-        { label: "Open the full trace", to: `/workspaces/${workspaceId}/tasks/${t.id}/trace` },
+        {
+          label: "Open the full trace",
+          to: `/workspaces/${workspaceId}/tasks/${t.id}/trace`,
+        },
         ...(canRun
           ? [
-              { label: "Run again with the same brief", onSelect: () => again.mutate(t), divider: true },
-              { label: "Repeat on a schedule…", onSelect: () => setScheduling(t) },
+              {
+                label: "Run again with the same brief",
+                onSelect: () => again.mutate(t),
+                divider: true,
+              },
+              {
+                label: "Repeat on a schedule…",
+                onSelect: () => setScheduling(t),
+              },
             ]
           : []),
-        { label: "Copy link", onSelect: () => void navigator.clipboard.writeText(`${location.origin}/workspaces/${workspaceId}/tasks/${t.id}`), divider: true },
-        ...(active && canRun ? [{ label: "Cancel task", onSelect: () => cancel.mutate(t.id), danger: true }] : []),
+        {
+          label: "Copy link",
+          onSelect: () =>
+            void navigator.clipboard.writeText(
+              `${location.origin}/workspaces/${workspaceId}/tasks/${t.id}`,
+            ),
+          divider: true,
+        },
+        ...(active && canRun
+          ? [
+              {
+                label: "Cancel task",
+                onSelect: () => cancel.mutate(t.id),
+                danger: true,
+              },
+            ]
+          : []),
       ],
     };
   };
@@ -119,7 +208,9 @@ export function TasksTab() {
 
   if (!ws.data) return null;
   const q = search.trim().toLowerCase();
-  const all = (tasks.data ?? []).filter((t) => !q || t.title.toLowerCase().includes(q));
+  const all = (tasks.data ?? []).filter(
+    (t) => !q || t.title.toLowerCase().includes(q),
+  );
   const toggle = (key: string) =>
     setClosed((c) => {
       const next = { ...c, [key]: !c[key] };
@@ -150,10 +241,15 @@ export function TasksTab() {
       {GROUPS.map((g) => {
         const rows = all.filter((t) => g.match(t.status));
         if (!rows.length) return null;
-        if (g.key === "waiting") rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        if (g.key === "waiting")
+          rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         const isClosed = !!closed[g.key];
         return (
-          <section key={g.key} aria-labelledby={`grp-${g.key}`} className="flex flex-col gap-2">
+          <section
+            key={g.key}
+            aria-labelledby={`grp-${g.key}`}
+            className="flex flex-col gap-2"
+          >
             <button
               type="button"
               onClick={() => toggle(g.key)}
@@ -163,12 +259,28 @@ export function TasksTab() {
               <h2 id={`grp-${g.key}`} className="m-0 text-sm font-medium">
                 {g.title}
               </h2>
-              <span className="font-mono text-xs text-muted">{rows.length}</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden className={cx("self-center text-muted transition-transform", isClosed && "-rotate-90")}>
+              <span className="font-mono text-xs text-muted">
+                {rows.length}
+              </span>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.5}
+                aria-hidden
+                className={cx(
+                  "self-center text-muted transition-transform",
+                  isClosed && "-rotate-90",
+                )}
+              >
                 <path d="m6 9 6 6 6-6" />
               </svg>
               <span className="flex-1" />
-              {g.note && !isClosed ? <span className="text-[13px] text-muted">{g.note}</span> : null}
+              {g.note && !isClosed ? (
+                <span className="text-[13px] text-muted">{g.note}</span>
+              ) : null}
             </button>
             {!isClosed ? (
               <ul className="m-0 list-none overflow-hidden rounded-xl border border-line bg-surface p-0">
@@ -193,15 +305,35 @@ export function TasksTab() {
                         className="flex min-w-0 flex-col gap-0.5 py-3 text-ink no-underline hover:text-ink"
                       >
                         <span className="truncate">{t.title}</span>
-                        <span className={cx("truncate text-[13px]", sub.bad ? "text-bad" : "text-muted")}>{sub.text}</span>
+                        <span
+                          className={cx(
+                            "truncate text-[13px]",
+                            sub.bad ? "text-bad" : "text-muted",
+                          )}
+                        >
+                          {sub.text}
+                        </span>
                       </Link>
-                      <HoverCard card={<RailCard t={t} />} width={280} focusable className="max-md:hidden">
+                      <HoverCard
+                        card={<RailCard t={t} />}
+                        width={280}
+                        focusable
+                        className="max-md:hidden"
+                      >
                         <span className="block py-2">
                           <StepRail segs={railOf(t)} />
                         </span>
                       </HoverCard>
-                      <HoverCard card={<CostCard t={t} />} width={260} align="end" focusable className="text-right max-md:hidden">
-                        <span className="font-mono text-xs text-ink-2">{money(t.costUsd)}</span>
+                      <HoverCard
+                        card={<CostCard t={t} />}
+                        width={260}
+                        align="end"
+                        focusable
+                        className="text-right max-md:hidden"
+                      >
+                        <span className="font-mono text-xs text-ink-2">
+                          {money(t.costUsd)}
+                        </span>
                       </HoverCard>
                       <span className="flex items-center justify-end gap-1">
                         {t.status === "waiting" ? (
@@ -212,11 +344,18 @@ export function TasksTab() {
                             Review
                           </Link>
                         ) : (
-                          <span className="font-mono text-xs text-muted max-md:hidden" title={fullDate(t.createdAt)}>
+                          <span
+                            className="font-mono text-xs text-muted max-md:hidden"
+                            title={fullDate(t.createdAt)}
+                          >
                             {clock(t.createdAt)}
                           </span>
                         )}
-                        <MoreButton items={m.items} title={m.title} label={`More for ${t.title}`} />
+                        <MoreButton
+                          items={m.items}
+                          title={m.title}
+                          label={`More for ${t.title}`}
+                        />
                       </span>
                     </li>
                   );
@@ -228,15 +367,29 @@ export function TasksTab() {
       })}
 
       {all.length === 0 ? (
-        <Empty title={tasks.data?.length ? "No tasks match" : "No tasks yet"}>{tasks.data?.length ? "Try other words." : "Start one above. It shows here while it runs."}</Empty>
+        <Empty title={tasks.data?.length ? "No tasks match" : "No tasks yet"}>
+          {tasks.data?.length
+            ? "Try other words."
+            : "Start one above. It shows here while it runs."}
+        </Empty>
       ) : null}
       {ctx.menu}
 
-      <Drawer open={!!taskId} onClose={() => void navigate({ to: `/workspaces/${workspaceId}` })} label="Task details" width={520}>
+      <Drawer
+        open={!!taskId}
+        onClose={() => void navigate({ to: `/workspaces/${workspaceId}` })}
+        label="Task details"
+        width={520}
+      >
         {taskId ? (
           <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex justify-end px-4 pt-4">
-              <CloseButton onClick={() => void navigate({ to: `/workspaces/${workspaceId}` })} label="Close task details" />
+              <CloseButton
+                onClick={() =>
+                  void navigate({ to: `/workspaces/${workspaceId}` })
+                }
+                label="Close task details"
+              />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
               <TaskPanel key={taskId} taskId={taskId} />
@@ -244,7 +397,11 @@ export function TasksTab() {
           </div>
         ) : null}
       </Drawer>
-      <ScheduleDialog task={scheduling} workspace={ws.data} onClose={() => setScheduling(null)} />
+      <ScheduleDialog
+        task={scheduling}
+        workspace={ws.data}
+        onClose={() => setScheduling(null)}
+      />
     </main>
   );
 }

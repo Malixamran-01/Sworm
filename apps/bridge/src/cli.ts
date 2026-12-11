@@ -1,5 +1,9 @@
 import { createInterface } from "node:readline/promises";
 import { hostname } from "node:os";
+import { resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkTool, cliAgent, PLAN_TOOLS } from "@conclave/module-cli-agent";
+import { serveStdio } from "@conclave/module-sdk";
 import { addTarget, bridgeHome, loadDevice, loadTargets, pair, removeTarget, runBridge } from "./index";
 
 const HELP = `Conclave Local Bridge
@@ -13,6 +17,12 @@ const HELP = `Conclave Local Bridge
       the hosts listed.
   conclave-bridge target add <name> --http <http://127.0.0.1:port/cmp> [--secret-env VAR]
       A module or app already listening on this computer.
+  conclave-bridge plan add <claude|codex|copilot>
+      Use your own Claude, ChatGPT or GitHub Copilot plan for tasks you start.
+      Checks the tool is installed and signed in here, then adds it as a target.
+      The tool keeps its own sign-in; Conclave never sees it.
+  conclave-bridge plan check <claude|codex|copilot>
+
   conclave-bridge target list
   conclave-bridge target remove <name>
 
@@ -72,6 +82,32 @@ async function main() {
         return;
       }
       throw new Error("Use target add, target list or target remove.");
+    }
+    case "plan": {
+      const tool = name ? PLAN_TOOLS[name] : undefined;
+      if (!tool || (sub !== "add" && sub !== "check")) throw new Error(`Use: conclave-bridge plan add ${Object.keys(PLAN_TOOLS).join("|")}`);
+      const state = checkTool(tool.preset);
+      console.log(state.detail);
+      if (!state.installed) throw new Error(`Install it first, then: ${tool.login}.`);
+      if (state.signedIn === false) throw new Error(`Sign in first: ${tool.login}.`);
+      if (sub === "check") return;
+      const target = addTarget({
+        name: `${name}-plan`,
+        kind: "stdio",
+        // This same program, serving the tool for one target; no shell, nothing from the task on the command line.
+        // The bridge program that is running now: this project's bin, or the installed package's single file.
+        command: `"${process.execPath}" "${resolvePath(process.argv[1] ?? fileURLToPath(new URL("../bin/conclave-bridge.mjs", import.meta.url)))}" serve-agent ${tool.preset}`,
+        egress: [],
+      });
+      console.log(
+        `\nAdded ${target.name}. Keep "conclave-bridge run" going, then in Conclave choose Add a connection, ${name === "claude" ? "Claude" : name === "codex" ? "Codex" : "GitHub Copilot"} (your plan), with this device and target "${target.name}".\nIt uses your ${tool.plan} plan, for tasks you start. Your teammates' tasks never run on it.`,
+      );
+      return;
+    }
+    case "serve-agent": {
+      // Started by the bridge for a plan target: serve one tool over standard input and output.
+      serveStdio(cliAgent({ ownDevice: true, preset: sub ?? "claude-code" }));
+      return;
     }
     case "run": {
       const controller = new AbortController();

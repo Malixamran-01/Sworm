@@ -29,6 +29,8 @@ export interface PolicyQuestion {
   sensitive: boolean;
   /** A person approved an earlier step of this task that leads here. */
   approvedBefore: boolean;
+  /** A person allowed this very step when the task asked them (an "Ask first" rule). */
+  allowedHere?: boolean;
 }
 
 const STRICTNESS: Record<PolicyEffect, number> = { allow: 0, ask: 1, deny: 2 };
@@ -64,12 +66,13 @@ export function decide(sources: PolicyRule[][], ask: PolicyQuestion): PolicyDeci
   if (effect === "deny") return { effect, allowed: false, source, reason: `${source ?? "A rule"} never lets tasks use ${what}.` };
   if (effect === "ask") {
     const why = source ? `${source} asks for a person's approval before ${what} is used` : `${what} can change things outside Conclave, so a person approves first`;
+    if (ask.allowedHere) return { effect, allowed: true, source, reason: `${why}. A person allowed it for this step.` };
     if (ask.approvedBefore) return { effect, allowed: true, source, reason: `${why}. A person approved an earlier step of this task.` };
     return {
       effect,
       allowed: false,
       source,
-      reason: `${why}. Put an approval step before this one, or allow it in the workspace's Settings.`,
+      reason: `${why}.`,
     };
   }
   return { effect, allowed: true, source, reason: source ? `Allowed by ${source}.` : "No rule limits this." };

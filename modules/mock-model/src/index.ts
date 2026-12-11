@@ -15,6 +15,10 @@ const PRICING = {
   "mock-large": { inputPerMTok: 10, outputPerMTok: 30 },
 } as const;
 
+/** A 1×1 grey PNG: what "mock-image" makes, with its price per picture. */
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==";
+const IMAGE_PRICE_USD = 0.01;
+
 export const estimateTokens = (text: string): number => Math.max(1, Math.ceil(text.length / 4));
 
 export default defineModule({
@@ -36,7 +40,24 @@ export default defineModule({
       ports: {
         model: {
           async listModels() {
-            return Object.entries(PRICING).map(([id, pricing]) => ({ id, displayName: id, pricing }));
+            return [
+              ...Object.entries(PRICING).map(([id, pricing]) => ({ id, displayName: id, pricing })),
+              { id: "mock-image", displayName: "mock-image", makes: ["image" as const], mediaPricing: { perImageUsd: IMAGE_PRICE_USD } },
+            ];
+          },
+          async generateMedia(req, call) {
+            if (call.signal.aborted) throw new NodeCallError("cancelled", "The call was cancelled.", false);
+            if (req.model !== "mock-image" || req.kind !== "image") throw new NodeCallError("invalid_request", `Mock model "${req.model}" makes no ${req.kind}.`, false);
+            if (req.prompt.includes("[[refuse]]")) throw new NodeCallError("refused", "Simulated refusal.", false);
+            await sleep(latency, call.signal);
+            return {
+              files: [{ mimeType: "image/png", data: new Uint8Array(Buffer.from(PIXEL, "base64")), width: 1, height: 1 }],
+              text: `Drew: ${req.prompt.split("\n").find((l) => l.trim())?.slice(0, 120) ?? ""}${req.inputs?.length ? ` (from ${req.inputs.length} picture${req.inputs.length === 1 ? "" : "s"})` : ""}`,
+              model: req.model,
+              usage: { inputTokens: estimateTokens(req.prompt), outputTokens: 0 },
+              usageSource: "reported",
+              costUsd: IMAGE_PRICE_USD,
+            };
           },
           async generate(req: GenerateRequest, call) {
             if (call.signal.aborted) throw new NodeCallError("cancelled", "The call was cancelled.", false);

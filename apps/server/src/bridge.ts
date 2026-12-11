@@ -1,4 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { NodeCallError } from "@conclave/contract";
 import type { Conclave, Devices } from "@conclave/core";
 import {
@@ -114,6 +116,39 @@ export class BridgeHub {
     const limiter = new RateLimiter(20, 10 * 60_000);
     const claimLimiter = new RateLimiter(10, 10 * 60_000);
 
+    // The bridge as one installable package (npm run build:bridge), so people can pair a computer with a
+    // hosted Conclave without a copy of this project: npm install -g <this server>/v1/bridge/conclave-bridge.tgz
+    const tgz = fileURLToPath(new URL("../../bridge/dist/conclave-bridge.tgz", import.meta.url));
+    let cached: { body: Buffer; sha256: string; version: string } | null = null;
+    const bridgePackage = () => {
+      if (!existsSync(tgz)) return null;
+      if (!cached) {
+        const body = readFileSync(tgz);
+        let version = "0.0.0";
+        try {
+          version = (JSON.parse(readFileSync(new URL("../../bridge/dist/package/package.json", import.meta.url), "utf8")) as { version: string }).version;
+        } catch {
+          /* the tarball alone is enough */
+        }
+        cached = { body, sha256: createHash("sha256").update(body).digest("hex"), version };
+      }
+      return cached;
+    };
+    app.get("/v1/bridge/conclave-bridge.tgz", { config: PUBLIC }, async (_req, reply) => {
+      const pkg = bridgePackage();
+      if (!pkg) return reply.code(404).send({ title: "Not built", detail: "This server has no bridge package. Its admin builds it with npm run build:bridge." });
+      return reply
+        .type("application/gzip")
+        .header("cache-control", "no-cache")
+        .header("content-disposition", 'attachment; filename="conclave-bridge.tgz"')
+        .header("x-content-sha256", pkg.sha256)
+        .send(pkg.body);
+    });
+    app.get("/v1/bridge/package", { config: { guard: { auth: "user" as const } } }, async () => {
+      const pkg = bridgePackage();
+      return pkg ? { available: true, version: pkg.version, path: "/v1/bridge/conclave-bridge.tgz", sha256: pkg.sha256 } : { available: false };
+    });
+
     app.post("/v1/bridge/pairings", { config: PUBLIC }, async (req, reply) => {
       limiter.check(`pair:${req.ip}`);
       const body = z.object({ name: z.string().max(80), publicKey: z.string().max(200) }).parse(req.body);
@@ -223,6 +258,10 @@ export function bridgeDock(hub: BridgeHub): ConclaveModule {
         { key: "target", label: "Target", type: "string", required: true, help: "The target's name, as added on that computer (conclave-bridge target add)." },
         { key: "pricePerCallUsd", label: "Price per call (USD)", type: "number", default: 0 },
         { key: "pricePerMinuteUsd", label: "Price per minute (USD)", type: "number", default: 0 },
+        { key: "plan", label: "Your own plan", type: "string", help: "yes: the target is a tool signed in to your own plan (conclave-bridge plan add). Only tasks you start use it." },
+        { key: "model", label: "Model", type: "string", help: "Optional. Passed to the target, such as a model for a coding tool." },
+        { key: "mode", label: "What it may do", type: "string", help: "Optional. Passed to the target, such as a permission mode or sandbox for a coding tool." },
+        { key: "timeoutMinutes", label: "Most minutes per run", type: "number" },
       ],
       permissions: { egress: [], secrets: [] },
       reference: true,
@@ -236,7 +275,10 @@ export function bridgeDock(hub: BridgeHub): ConclaveModule {
         request: (method, params, signal) => hub.request(orgId, device, target, method, params, signal),
         close: async () => {},
       };
-      return cmpInstance(client);
+      // Settings meant for the module on that computer travel with the first message; where it runs is ours.
+      const passed: Record<string, unknown> = {};
+      for (const k of ["model", "mode", "timeoutMinutes"]) if (ctx.config[k] !== undefined && ctx.config[k] !== "") passed[k] = ctx.config[k];
+      return cmpInstance(client, { config: passed });
     },
   });
 }

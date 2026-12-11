@@ -6,6 +6,7 @@ import { BudgetCard } from "../team/TeamTab";
 import { useWorkspace } from "../WorkspaceLayout";
 import { PoliciesCard } from "./PoliciesCard";
 import { TriggersCard } from "./TriggersCard";
+import { ChannelsCard } from "./ChannelsCard";
 
 export function SettingsTab() {
   const { workspaceId, ws } = useWorkspace();
@@ -26,6 +27,7 @@ export function SettingsTab() {
     <main className="grid max-w-[1040px] gap-4 px-4 py-5 md:px-8 md:py-6 lg:grid-cols-2">
       <BudgetCard ws={ws.data} />
       <TriggersCard ws={ws.data} />
+      <ChannelsCard ws={ws.data} />
       <PoliciesCard ws={ws.data} />
       <Card as="section" className="flex flex-col gap-3 p-[18px]">
         <h2 className="m-0 text-[15px] font-semibold">Export</h2>

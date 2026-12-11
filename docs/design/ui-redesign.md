@@ -134,7 +134,8 @@ resets at 3:30 PM". Two rules keep them honest:
 | Workflow step (node) | Edit, Run from here, Duplicate, Disconnect, Delete step |
 | Library item | Open, Copy text, Start a task from this, Download, Delete… |
 | Inbox item | Approve, Ask for changes, Reject…, Open task, Snooze until tomorrow |
-| Trigger | Run now, Pause, Edit schedule, Copy webhook address, Delete… |
+| Trigger (workspace Settings) | Show events, Try it without starting a task, Run now, Edit, Turn off / Turn on, Delete trigger… |
+| Channel (workspace Settings) | Show messages, Send a test message, Edit, Turn off / Turn on, Delete channel… |
 | Team member | Change role, Resend invite, Remove from workspace… |
 
 ### Hover cards and tooltips

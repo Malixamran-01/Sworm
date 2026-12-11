@@ -71,6 +71,11 @@ export interface ConnectionDto {
   logo?: string;
   /** OAuth connections: whether someone has signed in, and until when the access lasts. */
   oauth?: { signedIn: boolean; expiresAt: string | null };
+  /**
+   * Set when the connection runs on one person's own plan: only tasks that
+   * person starts use it, and only they can sign it in.
+   */
+  personal?: { userId: string; name: string };
 }
 
 /** The shelves of the plugin catalogue. */
@@ -300,6 +305,19 @@ export type StepStatus =
   | "skipped"
   | "not_taken";
 
+/** A file a step made: an image, a video or a sound. Its bytes are at `url`, for people who can see the task. */
+export interface FileDto {
+  id: string;
+  kind: "image" | "video" | "audio" | "file";
+  mimeType: string;
+  name: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+  seconds?: number;
+  url: string;
+}
+
 export interface StepDto {
   id: string;
   key: string;
@@ -324,8 +342,12 @@ export interface StepDto {
   progress?: string[];
   /** An agent's open question, while it waits for a person (MESH-006). */
   question?: { approvalId: string; prompt: string };
+  /** A rule says "Ask first" for this step's connection or tool: it waits for a person to allow it. */
+  permission?: { approvalId: string };
   /** The run or execution id in the outside system. */
   externalId?: string;
+  /** Files the step made. */
+  files?: FileDto[];
 }
 
 export interface ChildRunDto {
@@ -362,6 +384,8 @@ export interface RunSummaryDto {
 export interface RunDetailDto extends RunSummaryDto {
   brief: Record<string, string>;
   output: string | null;
+  /** Files that are part of the result, when the result step made any. */
+  files?: FileDto[];
   steps: StepDto[];
   /** The task whose workspace step started this one, if any. */
   parent: {
@@ -372,7 +396,7 @@ export interface RunDetailDto extends RunSummaryDto {
   } | null;
   depth: number;
   /** The schedule or webhook that started this task, when a person did not. */
-  startedBy?: { kind: "schedule" | "webhook"; name: string };
+  startedBy?: { kind: "schedule" | "webhook" | "channel" | "event"; name: string };
 }
 
 export type InboxKind =
@@ -790,12 +814,47 @@ export type TriggerSchedule =
       /** 0 is Sunday. Omitted means every day. */ days?: number[];
     };
 
+/** A rule on an event's fields. `path` reads into the event, like "data.issue.title" or "actor.name". */
+export interface TriggerCondition {
+  path: string;
+  op: "is" | "is_not" | "contains" | "not_contains" | "starts_with" | "exists" | "not_exists";
+  value?: string;
+}
+
+export interface TriggerFilter {
+  /** "all": every condition must hold; "any": one is enough. */
+  match: "all" | "any";
+  conditions: TriggerCondition[];
+}
+
+/** How an event trigger behaves when events come fast. */
+export interface TriggerOptions {
+  /** Start nothing while a task this trigger started for the same subject (the same issue, say) is still running. */
+  onePerSubject?: boolean;
+  /** Let events caused by bots start tasks. Off by default: bots answering bots is how loops start. */
+  allowBots?: boolean;
+  /** Most tasks it may start in an hour. Events past it are held, not lost, and can be started from the log. Default 60. */
+  maxPerHour?: number;
+  /** Hold an event when two almost the same (ids, times and numbers aside) started tasks in the last hour. On by default. */
+  holdRepeats?: boolean;
+}
+
+export type TriggerKind = "schedule" | "webhook" | "event";
+
 export interface TriggerDto {
   id: string;
   workspaceId: string;
   taskTypeId: string;
   taskTypeName: string;
-  kind: "schedule" | "webhook";
+  kind: TriggerKind;
+  /** Event triggers: the connection the events come from, and what it is. */
+  connectionId: string | null;
+  connectionName: string | null;
+  /** Event triggers: the kinds of event it listens for. */
+  eventTypes: string[];
+  filter: TriggerFilter | null;
+  options: TriggerOptions;
+  lastEventAt: string | null;
   name: string;
   schedule: TriggerSchedule | null;
   /** A template for each brief field. Webhooks read {{payload.field}}; all triggers have {{date}} and {{time}}. */
@@ -813,10 +872,132 @@ export interface TriggerDto {
 
 export interface TriggerInput {
   name: string;
-  kind: "schedule" | "webhook";
+  kind: TriggerKind;
   taskTypeId: string;
   schedule?: TriggerSchedule;
   brief?: Record<string, string>;
+  connectionId?: string;
+  eventTypes?: string[];
+  filter?: TriggerFilter | null;
+  options?: TriggerOptions;
+}
+
+/** What happened to one event for one trigger. */
+export type TriggerOutcome = "started" | "filtered" | "skipped" | "held" | "failed";
+
+export interface TriggerEventDto {
+  /** The stored event's id, for replay. */
+  id: string;
+  type: string;
+  subject: string | null;
+  summary: string | null;
+  link: string | null;
+  actorName: string | null;
+  receivedAt: string;
+  /** The same event arrived this many more times and was ignored. */
+  duplicates: number;
+  outcome: TriggerOutcome;
+  reason: string | null;
+  runId: string | null;
+  /**
+   * The task this event came from: it called Conclave's own address, or the
+   * event repeats what it wrote (`echoOf` names where it wrote).
+   */
+  cause: { runId: string; workspaceId: string; echoOf: string | null } | null;
+}
+
+/** An event source a trigger can listen to, with the kinds of event it sends. */
+export interface TriggerSourceDto {
+  connectionId: string;
+  connectionName: string;
+  moduleName: string;
+  receiveMode: "webhook" | "poll";
+  eventTypes: { type: string; label: string; description?: string; sample: unknown }[];
+  /** Where the other system sends events (webhook sources), for people who manage connections. */
+  hookUrl: string | null;
+  /** Conclave's address is localhost, so outside systems cannot reach it. */
+  hookUnreachable: boolean;
+  canRegister: boolean;
+}
+
+/** A dry run: what an event would do to a trigger, without starting anything. */
+export interface TriggerTestDto {
+  outcome: TriggerOutcome;
+  reason: string | null;
+  brief: Record<string, string>;
+  /** Which event it used: a recent real one, or the sample. */
+  usedSample: boolean;
+  event: { type: string; summary: string | null };
+}
+
+// ----------------------------------------------------------------- channels
+
+/** What a channel sends out. Tasks started from the channel always answer there, whatever this says. */
+export type ChannelSends = "results" | "approvals" | "problems";
+
+/** A chat, channel or email list linked to a workspace (SRS 4.11, channel port). */
+export interface ChannelDto {
+  id: string;
+  workspaceId: string;
+  connectionId: string;
+  connectionName: string;
+  /** The module behind it, such as conclave/slack, so the screen can say "Slack". */
+  moduleId: string;
+  name: string;
+  /** The chat or channel id, or email addresses (comma-separated). */
+  address: string;
+  sends: ChannelSends[];
+  /** Messages here start this workflow, with the message in its first field. Null: the channel only receives. */
+  taskTypeId: string | null;
+  taskTypeName: string | null;
+  /** "linked": only people who linked their account here may start tasks; "anyone": anyone in the chat, run as the person who added the channel. */
+  whoCanStart: "linked" | "anyone";
+  enabled: boolean;
+  createdByName: string | null;
+  lastSentAt: string | null;
+  lastReceivedAt: string | null;
+  /** Why the last message did not go out, when it did not. */
+  lastError: string | null;
+  /** Messages sent and received, last 30 days. */
+  sent30d: number;
+  received30d: number;
+  createdAt: string;
+}
+
+export interface ChannelInput {
+  name: string;
+  connectionId: string;
+  address: string;
+  sends?: ChannelSends[];
+  taskTypeId?: string | null;
+  whoCanStart?: "linked" | "anyone";
+}
+
+/** One message in a channel's log. */
+export interface ChannelMessageDto {
+  id: string;
+  direction: "in" | "out";
+  /** out: pending, sent, failed. in: started (a task), answered (an approval), linked, ignored, refused. */
+  status: string;
+  text: string;
+  runId: string | null;
+  error: string | null;
+  createdAt: string;
+}
+
+/** How a channel connection receives: its webhook address (when it uses one) and who is linked. */
+export interface ChannelSetupDto {
+  connectionId: string;
+  receiveMode: "webhook" | "poll";
+  /** The address to give the chat app. Null for channels that poll. */
+  hookUrl: string | null;
+  /** True when this server's address is not reachable from the internet (localhost), so webhooks cannot arrive. */
+  hookUnreachable: boolean;
+  identifiesByEmail: boolean;
+  /** People linked to this connection; the caller's own entry first. */
+  linked: { userName: string; externalName: string | null; mine: boolean; createdAt: string }[];
+  /** Chats the bot can see, when the channel can list them. */
+  addresses: { id: string; name?: string }[];
 }
 
 // ------------------------------------------------------------------ gateway

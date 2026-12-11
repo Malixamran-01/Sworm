@@ -145,6 +145,20 @@ function own(id: string, name: string, category: PluginCategory, kind: PluginDto
   };
 }
 
+/**
+ * A coding tool on a person's own computer, signed in to their own plan there, reached through the Local
+ * Bridge (conclave-bridge plan add <tool>). The vendors allow a person to use their own plan in their own
+ * official tool; the tool's sign-in never leaves that computer, and nobody else's tasks run on it.
+ */
+function plan(id: string, name: string, tool: string, description: string, site: string): PluginDto {
+  return {
+    ...own(id, name, "ai", "agent", "conclave/bridge", description, [
+      { key: "device", label: "Your device", type: "string", required: true, help: `The name of your computer, as paired in Settings, Devices. On it, run: conclave-bridge plan add ${tool}` },
+    ], site),
+    values: { plan: "yes", target: `${tool}-plan` },
+  };
+}
+
 const GOOGLE = { authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token" };
 const google = (scope: string): Sign => ({ oauth: { ...GOOGLE, scopes: `https://www.googleapis.com/auth/${scope}` } });
 const MS = { authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", token: "https://login.microsoftonline.com/common/oauth2/v2.0/token" };
@@ -156,6 +170,15 @@ const secret = (key: string, label: string, required = true): PluginFieldDto => 
 const LIST: PluginDto[] = [
   // ------------------------------------------------------------ AI models
   own("anthropic", "Anthropic", "ai", "model", "conclave/anthropic", "Claude models: Opus, Sonnet and Haiku.", [secret("apiKey", "API key")], "anthropic.com"),
+  // Your own plan, no API key. Each belongs to the person who connects it: only tasks they start use it.
+  {
+    ...own("chatgpt-plan", "ChatGPT (your plan)", "ai", "model", "conclave/chatgpt-plan", "GPT models on your own ChatGPT plan. Sign in with ChatGPT, no API key. Only tasks you start use it.", [], "chatgpt.com"),
+    values: { auth: "oauth" },
+    auth: "oauth",
+  },
+  plan("claude-plan", "Claude Code (your plan)", "claude", "Claude Code on your computer, signed in to your Claude Pro or Max plan. No API key; only tasks you start use it.", "claude.com"),
+  plan("codex-plan", "Codex (your plan)", "codex", "The Codex CLI on your computer, signed in with ChatGPT. No API key; only tasks you start use it.", "openai.com"),
+  plan("copilot-plan", "GitHub Copilot (your plan)", "copilot", "The Copilot CLI on your computer, signed in to your Copilot plan. No API key; only tasks you start use it.", "github.com"),
   model("openai", "OpenAI", "https://api.openai.com/v1", "GPT models, through the Chat Completions API.", "openai.com"),
   model("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "Gemini models, through Google's OpenAI-compatible endpoint.", "ai.google.dev"),
   model("mistral", "Mistral", "https://api.mistral.ai/v1", "Mistral Large, Medium and Codestral.", "mistral.ai"),

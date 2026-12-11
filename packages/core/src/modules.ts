@@ -1,4 +1,5 @@
 import { NodeCallError, type AgentSkill, type KnowledgeSource, type ModuleDto, type ModelInfo, type ToolInfo, type WorkflowInfo } from "@conclave/contract";
+import { CAUSE_HEADER, causeHeader } from "./cause";
 import type { ConclaveModule, ModuleInstance, ModuleManifest } from "@conclave/module-sdk";
 
 /** Installed modules. Core never refers to one by product name (MOD-001). */
@@ -100,6 +101,13 @@ export function egressFetch(manifest: ModuleManifest, config: Record<string, unk
         `Module ${manifest.id} tried to reach ${url.host}, which its manifest does not declare.`,
         false,
       );
+    }
+    // A request back to this server names the task that sent it, so a trigger it reaches can tell a loop.
+    const cause = causeHeader(url);
+    if (cause) {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      headers.set(CAUSE_HEADER, cause);
+      return base(input, { ...init, headers });
     }
     return base(input, init);
   }) as typeof fetch;

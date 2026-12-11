@@ -53,6 +53,7 @@ import {
   VulkanIcon,
 } from "../../ui/icons";
 import { StepRail, type Seg } from "../../ui/rail";
+import { useKept } from "../../lib/kept";
 
 // ------------------------------------------------------------------ words
 
@@ -397,7 +398,9 @@ function DownloadRow({ d }: { d: LocalDownloadDto }) {
         </span>
       ) : null}
       {d.state === "failed" ? (
-        <span className="text-xs text-bad" title={d.error ?? undefined}>Stopped: {plainLine(d.error)}</span>
+        <span className="text-xs text-bad" title={d.error ?? undefined}>
+          Stopped: {plainLine(d.error)}
+        </span>
       ) : null}
       {d.state === "cancelled" ? (
         <span className="text-xs text-muted">Cancelled. Nothing was kept</span>
@@ -418,8 +421,8 @@ export function HubBrowser({
   onDownloaded?: (modelId: string) => void;
 }) {
   const qc = useQueryClient();
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
+  const [q, setQ] = useKept("local-models:search", "");
+  const [query, setQuery] = useState(q.trim());
   const [repo, setRepo] = useState<string | null>(null);
   useEffect(() => {
     const t = window.setTimeout(() => setQuery(q), 350);
@@ -2515,8 +2518,19 @@ export function LocalModelsWindow({
   const models = useLocalModels();
   const setup = localConfig(conn);
   const chosen = setup.models;
-  const [tab, setTab] = useState<Tab>(chosen.length ? "settings" : "add");
-  const [current, setCurrent] = useState<string | null>(chosen[0] ?? null);
+  const [tab, setTab] = useKept<Tab>(
+    `local-models:${conn.id}:tab`,
+    chosen.length ? "settings" : "add",
+  );
+  const [keptCurrent, setCurrent] = useKept<string | null>(
+    `local-models:${conn.id}:model`,
+    chosen[0] ?? null,
+  );
+  // A model removed since falls back to the first one.
+  const current =
+    keptCurrent && chosen.includes(keptCurrent)
+      ? keptCurrent
+      : (chosen[0] ?? null);
   const running = useQuery({
     queryKey: ["local-running"],
     queryFn: api.localRunning,

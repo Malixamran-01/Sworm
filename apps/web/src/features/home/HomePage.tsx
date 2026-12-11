@@ -23,6 +23,7 @@ import { Mark, WorkspaceMark, type MarkName } from "../../ui/marks";
 import { plainText } from "../../ui/Prose";
 import { railLabel, railOf, StepRail } from "../../ui/rail";
 import { useDecide } from "../inbox/ApprovalActions";
+import { useKept } from "../../lib/kept";
 
 function Onboarding({
   hasConnection,
@@ -95,16 +96,20 @@ function Onboarding({
 function StartTask({ workspaces }: { workspaces: WorkspaceDto[] }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [wsId, setWsId] = useState(workspaces[0]!.id);
+  const [keptWs, setWsId] = useKept("home:workspace", workspaces[0]!.id);
+  // A workspace that was deleted since falls back to the first one.
+  const wsId = workspaces.some((w) => w.id === keptWs)
+    ? keptWs
+    : workspaces[0]!.id;
   const ws = useQuery({
     queryKey: ["workspace", wsId],
     queryFn: () => api.workspace(wsId),
   });
-  const [ttId, setTtId] = useState<string | null>(null);
+  const [ttId, setTtId] = useKept<string | null>(`home:workflow:${wsId}`, null);
   const taskType =
     ws.data?.taskTypes.find((t) => t.id === ttId) ?? ws.data?.taskTypes[0];
   const field = taskType?.inputFields[0];
-  const [text, setText] = useState("");
+  const [text, setText, clearText] = useKept(`home:brief:${wsId}`, "");
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
     const t = setTimeout(() => setDebounced(text), 400);
@@ -121,6 +126,7 @@ function StartTask({ workspaces }: { workspaces: WorkspaceDto[] }) {
       api.startTask(wsId, taskType!.id, cleanBrief({ [field!.key]: text })),
     onSuccess: (run) => {
       qc.setQueryData(["task", run.id], run);
+      clearText();
       void navigate({ to: `/workspaces/${wsId}/tasks/${run.id}` });
     },
   });

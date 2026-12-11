@@ -1,5 +1,8 @@
 import {
   edgesOf,
+  fitToolArgs,
+  missingInputsText,
+  toolInputs,
   loopRound,
   needKey,
   upstreamOf,
@@ -14,7 +17,7 @@ import {
   type WorkspaceDetailDto,
   type WorkspaceStep,
 } from "@conclave/contract";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../../../../lib/api";
 import { Button, cx, ErrorNote, Field, Fold, Input, Segmented, Select, Textarea, Tile } from "../../../../ui";
@@ -99,7 +102,13 @@ export function TemplateField({
 export function refsFor(draft: Draft, key: string | null, loop = false): Ref[] {
   const out: Ref[] = draft.inputFields.map((f) => ({ label: `brief.${f.key}`, token: `{{input.${f.key}}}` }));
   if (key) {
-    for (const k of upstreamOf(draft.workflow, key)) if (k !== key) out.push({ label: `${k}.output`, token: `{{steps.${k}.output}}` });
+    for (const k of upstreamOf(draft.workflow, key)) {
+      if (k === key) continue;
+      out.push({ label: `${k}.output`, token: `{{steps.${k}.output}}` });
+      // Steps that make files also offer links to them.
+      const up = draft.workflow.steps.find((s) => s.key === k);
+      if (up?.kind === "role" && MEDIA.has(up.output)) out.push({ label: `${k}.files`, token: `{{steps.${k}.files}}` });
+    }
   }
   // Inside a loop (WF-010), or a repeated workspace step.
   const inLoop = !!key && draft.workflow.steps.some((s) => s.loop && loopRound(draft.workflow, s).has(key));
@@ -524,31 +533,122 @@ export function StepPanel({
   );
 }
 
-function RoleFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract<Step, { kind: "role" }>; ws: WorkspaceDetailDto; onChange: (s: Step) => void }) {
+const MEDIA = new Set<string>(["image", "video", "audio"]);
+const MEDIA_NOUN: Record<string, string> = { image: "images", video: "videos", audio: "sounds" };
+type RoleStep = Extract<Step, { kind: "role" }>;
+
+function RoleFields({ draft, step, ws, onChange }: { draft: Draft; step: RoleStep; ws: WorkspaceDetailDto; onChange: (s: Step) => void }) {
   const role = ws.roles.find((r) => r.key === step.role);
   const tokId = useId();
+  const media = MEDIA.has(step.output);
+  // What the role's model makes, to warn before a run fails on it.
+  const models = useQuery({ queryKey: ["model-list", role?.connectionId], queryFn: () => api.models(role!.connectionId!), enabled: !!role?.connectionId, staleTime: 5 * 60_000 });
+  const info = models.data?.find((m) => m.id === role?.model);
+  const cannot = media && info && !(info.makes ?? ["text"]).includes(step.output as "image");
+  const setOutput = (output: RoleStep["output"]) => {
+    const { media: _m, ...rest } = step;
+    onChange(MEDIA.has(output) ? { ...rest, output, media: output === "image" ? { size: "1024x1024", quality: "auto" } : output === "video" ? { seconds: 8 } : {} } : { ...rest, output });
+  };
   return (
     <>
       <RolePicker ws={ws} port="model@1" value={step.role} onChange={(role) => onChange({ ...step, role })} />
       {role ? <RoleSetup key={`${role.key}:${role.connectionId}:${role.model}`} ws={ws} role={role} /> : null}
-      <TemplateField label="Prompt" value={step.prompt} onChange={(prompt) => onChange({ ...step, prompt })} refs={refsFor(draft, step.key)} rows={6} />
-      <div className="grid grid-cols-2 gap-2.5">
+      <Field label="Makes" htmlFor={`${tokId}-o`} help={media ? `The ${step.output === "audio" ? "sound" : step.output} is kept with the task. Later steps read links to it as {{steps.${step.key}.files}}, and image steps after it work from it.` : undefined}>
+        <Select id={`${tokId}-o`} value={step.output} onChange={(e) => setOutput(e.target.value as RoleStep["output"])}>
+          <option value="text">Text</option>
+          <option value="json">JSON</option>
+          <option value="image">An image</option>
+          <option value="video">A video</option>
+          <option value="audio">A sound (speech)</option>
+        </Select>
+      </Field>
+      {cannot ? (
+        <p role="alert" className="m-0 text-[13px] text-warn-ink">
+          {role!.model} doesn't make {MEDIA_NOUN[step.output]}. Fill the {role!.name} role with a model that does: an OpenAI key adds gpt-image, sora and speech models. A ChatGPT plan used from here writes text only.
+        </p>
+      ) : null}
+      <TemplateField
+        label={media ? `What to make` : "Prompt"}
+        value={step.prompt}
+        onChange={(prompt) => onChange({ ...step, prompt })}
+        refs={refsFor(draft, step.key)}
+        rows={6}
+      />
+      {media ? (
+        <MediaShape step={step} onChange={onChange} />
+      ) : (
         <Field label="Most output tokens" htmlFor={tokId}>
           <Input
             id={tokId}
             inputMode="numeric"
+            className="!w-32"
             value={String(step.maxTokens)}
             onChange={(e) => onChange({ ...step, maxTokens: Number(e.target.value.replace(/\D/g, "")) || 16 })}
           />
         </Field>
-        <Field label="Output" htmlFor={`${tokId}-o`}>
-          <Select id={`${tokId}-o`} value={step.output} onChange={(e) => onChange({ ...step, output: e.target.value as "text" | "json" })}>
-            <option value="text">Text</option>
-            <option value="json">JSON</option>
+      )}
+    </>
+  );
+}
+
+/** The shape of an image, video or sound: size and quality, length, or voice. */
+function MediaShape({ step, onChange }: { step: RoleStep; onChange: (s: Step) => void }) {
+  const id = useId();
+  const shape = step.media ?? {};
+  const set = (patch: Partial<NonNullable<RoleStep["media"]>>) => onChange({ ...step, media: { ...shape, ...patch } });
+  if (step.output === "image") {
+    return (
+      <div className="grid grid-cols-2 gap-2.5">
+        <Field label="Shape" htmlFor={`${id}-s`}>
+          <Select id={`${id}-s`} value={shape.size ?? "auto"} onChange={(e) => set({ size: e.target.value })}>
+            <option value="auto">Model decides</option>
+            <option value="1024x1024">Square · 1024×1024</option>
+            <option value="1024x1536">Portrait · 1024×1536</option>
+            <option value="1536x1024">Landscape · 1536×1024</option>
+          </Select>
+        </Field>
+        <Field label="Quality" htmlFor={`${id}-q`}>
+          <Select id={`${id}-q`} value={shape.quality ?? "auto"} onChange={(e) => set({ quality: e.target.value as "auto" })}>
+            <option value="auto">Model decides</option>
+            <option value="low">Low · fastest</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
           </Select>
         </Field>
       </div>
-    </>
+    );
+  }
+  if (step.output === "video") {
+    return (
+      <div className="grid grid-cols-2 gap-2.5">
+        <Field label="Length" htmlFor={`${id}-l`}>
+          <Select id={`${id}-l`} value={String(shape.seconds ?? 8)} onChange={(e) => set({ seconds: Number(e.target.value) })}>
+            {[4, 8, 12].map((n) => (
+              <option key={n} value={n}>
+                {n} seconds
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Shape" htmlFor={`${id}-s`}>
+          <Select id={`${id}-s`} value={shape.size ?? "1280x720"} onChange={(e) => set({ size: e.target.value })}>
+            <option value="1280x720">Landscape · 1280×720</option>
+            <option value="720x1280">Portrait · 720×1280</option>
+          </Select>
+        </Field>
+      </div>
+    );
+  }
+  return (
+    <Field label="Voice" htmlFor={`${id}-v`}>
+      <Select id={`${id}-v`} value={shape.voice ?? "alloy"} onChange={(e) => set({ voice: e.target.value })}>
+        {["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"].map((v) => (
+          <option key={v} value={v}>
+            {v.replace(/^./, (c) => c.toUpperCase())}
+          </option>
+        ))}
+      </Select>
+    </Field>
   );
 }
 
@@ -579,12 +679,41 @@ function ToolFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract
   const role = ws.roles.find((r) => r.key === step.role);
   const args = Object.entries(step.args);
   const setArgs = (list: [string, string][]) => onChange({ ...step, args: Object.fromEntries(list) });
+  // What the chosen tool takes, so the step can be checked against it before it runs.
+  const tools = useQuery({ queryKey: ["tools", role?.connectionId], queryFn: () => api.tools(role!.connectionId!), enabled: !!role?.connectionId, staleTime: 60_000 });
+  const tool = tools.data?.find((t) => t.name === role?.model);
+  const inputs = tool ? toolInputs(tool.inputSchema) : [];
+  // Placeholders like {{input.topic}} count as given: their value only exists when the task runs.
+  const fit = tool ? fitToolArgs(Object.fromEntries(args.map(([k, v]) => [k, v.trim() ? v : ""])), tool.inputSchema) : null;
+  const unused = inputs.filter((f) => !(f.key in step.args) && !fit?.renamed.some(([, to]) => to === f.key) && !fit?.missing.some((m) => m.key === f.key));
   return (
     <>
       <RolePicker ws={ws} port="tool@1" value={step.role} onChange={(role) => onChange({ ...step, role })} />
       {role ? <RoleSetup key={`${role.key}:${role.connectionId}:${role.model}`} ws={ws} role={role} /> : null}
       <section className="flex flex-col gap-2" aria-label="Tool arguments">
         <span className="text-[13px] font-medium">Arguments</span>
+        {fit && fit.missing.length ? (
+          <div role="alert" className="flex flex-col gap-2 rounded-[10px] border border-bad/30 bg-bad-soft p-3 text-[13px]">
+            <span className="text-bad">{missingInputsText(tool!.name, fit.missing)} The step fails until it does.</span>
+            <div className="flex flex-wrap gap-2">
+              {fit.missing.map((f) => (
+                <Button key={f.key} size="sm" onClick={() => setArgs([...args.filter(([k]) => k !== f.key), [f.key, ""]])}>
+                  Add {f.key}
+                </Button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {fit?.renamed.map(([from, to]) => (
+          <span key={from} className="text-xs text-muted">
+            <span className="font-mono">{from}</span> is sent as <span className="font-mono">{to}</span>, the name {tool!.name} uses
+          </span>
+        ))}
+        {fit?.unknown.length ? (
+          <span className="text-xs text-warn-ink">
+            {tool!.name} does not take {fit.unknown.map((k) => `"${k}"`).join(", ")}, so {fit.unknown.length === 1 ? "it is" : "they are"} left out of the call
+          </span>
+        ) : null}
         {args.map(([k, v], i) => (
           <div key={i} className="flex flex-col gap-1 rounded-[10px] border border-line p-2.5">
             <div className="flex gap-2">
@@ -599,8 +728,25 @@ function ToolFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract
               </Button>
             </div>
             <TemplateField label={k || "Value"} value={v} onChange={(val) => setArgs(args.map((a, j) => (j === i ? [a[0], val] : a)))} refs={refsFor(draft, step.key)} rows={2} />
+            {inputs.find((f) => f.key === k)?.description ? <span className="text-xs text-muted">{inputs.find((f) => f.key === k)!.description}</span> : null}
           </div>
         ))}
+        {unused.length ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            Also takes
+            {unused.slice(0, 8).map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                title={f.description || undefined}
+                onClick={() => setArgs([...args, [f.key, ""]])}
+                className="rounded-md border border-line px-1.5 py-0.5 font-mono text-[11px] text-ink-2 hover:border-line-strong hover:text-ink"
+              >
+                {f.key}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <Button size="sm" className="self-start" onClick={() => setArgs([...args, [`arg${args.length + 1}`, ""]])}>
           Add an argument
         </Button>

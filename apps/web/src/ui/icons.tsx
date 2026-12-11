@@ -233,3 +233,68 @@ export const TeamIcon = ({ size = 16 }: P) => (
     <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.2a6.5 6.5 0 0 1 3 5.8" />
   </svg>
 );
+export const DownloadIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M12 15V3" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  </svg>
+);
+export const OpenIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M15 3h6v6" />
+    <path d="M10 14 21 3" />
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+  </svg>
+);
+export const ImageIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <circle cx="9" cy="9" r="2" />
+    <path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" />
+  </svg>
+);
+export const ChatIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+  </svg>
+);
+export const SentIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M7 17 17 7" />
+    <path d="M7 7h10v10" />
+  </svg>
+);
+export const ReceivedIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M17 7 7 17" />
+    <path d="M17 17H7V7" />
+  </svg>
+);
+export const LinkIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+  </svg>
+);
+export const WarnIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+    <path d="M12 9v4" />
+    <path d="M12 17h.01" />
+  </svg>
+);
+/** Something that happens in another system: an event trigger. */
+export const BoltIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+  </svg>
+);
+/** A webhook address another system calls. */
+export const WebhookIcon = ({ size = 16 }: P) => (
+  <svg {...line(size)}>
+    <path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2" />
+    <path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06" />
+    <path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" />
+  </svg>
+);

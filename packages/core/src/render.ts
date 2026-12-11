@@ -1,12 +1,14 @@
 /**
- * Renders step templates: {{input.topic}}, {{steps.research.output}}, and in
+ * Renders step templates: {{input.topic}}, {{steps.research.output}},
+ * {{steps.picture.files}} (links to the files a step made), and in
  * a repeated workspace step {{loop.index}}, {{loop.item}}, {{loop.item.field}}
  * and {{loop.previous}}. Unknown references render as an empty string; braces
  * never execute code.
  */
 export interface RenderContext {
   input: Record<string, string>;
-  steps: Record<string, { output: string }>;
+  /** files: the step's files as absolute links, one per line. */
+  steps: Record<string, { output: string; files?: string }>;
   loop?: { index: number; item?: unknown; previous?: string };
 }
 
@@ -18,6 +20,7 @@ export function render(template: string, ctx: RenderContext): string {
       case "input":
         return sub ? match : (ctx.input[key] ?? "");
       case "steps":
+        if (sub?.toLowerCase() === "files") return ctx.steps[key]?.files ?? "";
         return sub && sub.toLowerCase() !== "output" ? match : (ctx.steps[key]?.output ?? "");
       default: {
         if (!ctx.loop) return "";

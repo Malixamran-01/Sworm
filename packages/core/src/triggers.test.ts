@@ -72,43 +72,59 @@ describe("triggers", () => {
     expect(audit.entries[0]!.detail).toMatchObject({ trigger: "Morning brief" });
   });
 
-  it("a webhook starts a task from the body it was sent; its address is shown once and can be turned off", async () => {
-    const { trigger, hookPath } = await h.conclave.triggers.create(h.actor, h.workspaceId, { name: "New ticket", kind: "webhook", taskTypeId: h.taskTypeId, brief: { topic: "{{payload.subject}}", audience: "{{payload.team}}" } });
+  it("a webhook keeps each call, answers at once, and starts a task from the body; its address is shown once", async () => {
+    const t = h.conclave.triggers;
+    const { trigger, hookPath } = await t.create(h.actor, h.workspaceId, { name: "New ticket", kind: "webhook", taskTypeId: h.taskTypeId, brief: { topic: "{{payload.subject}}", audience: "{{payload.team}}" } });
     expect(hookPath).toMatch(/^\/v1\/hooks\/triggers\/[A-Za-z0-9_-]{40,}$/);
     const token = hookPath!.split("/").at(-1)!;
     // Only a hash of the token is kept.
     const [row] = await h.conclave.db.query<{ token_hash: string }>(`select token_hash from triggers where id = $1`, [trigger.id]);
     expect(row!.token_hash).not.toContain(token);
 
-    const { runId } = await h.conclave.triggers.fireWebhook(token, { subject: "Refund for order 12", team: "Billing" });
+    const kept = await t.receiveWebhook(token, { subject: "Refund for order 12", team: "Billing" }, { "webhook-id": "msg_1" });
+    expect(kept.duplicate).toBe(false);
+    await t.processEvents();
     await h.settle();
-    const run = await h.conclave.orchestrator.get(h.actor, runId);
+    const [log] = await t.events(h.actor, h.workspaceId, trigger.id);
+    expect(log).toMatchObject({ outcome: "started", type: "webhook" });
+    const run = await h.conclave.orchestrator.get(h.actor, log!.runId!);
     expect(run).toMatchObject({ title: "Refund for order 12", brief: { topic: "Refund for order 12", audience: "Billing" }, startedBy: { kind: "webhook", name: "New ticket" } });
 
-    await expect(h.conclave.triggers.fireWebhook("not-the-token", {})).rejects.toMatchObject({ status: 404 });
-    // A body without what the workflow needs starts nothing, and the trigger says why.
-    await expect(h.conclave.triggers.fireWebhook(token, { team: "Billing" })).rejects.toThrow(/brief is not complete/);
-    expect((await h.conclave.triggers.list(h.actor, h.workspaceId))[0]!.lastError).toMatch(/Topic/);
+    // The sender retries the same delivery: it is counted, and starts nothing.
+    expect((await t.receiveWebhook(token, { subject: "Refund for order 12" }, { "webhook-id": "msg_1" })).duplicate).toBe(true);
+    await t.processEvents();
+    expect(await h.conclave.db.query(`select 1 from runs`)).toHaveLength(1);
+    expect((await t.events(h.actor, h.workspaceId, trigger.id))[0]!.duplicates).toBe(1);
 
-    await h.conclave.triggers.update(h.actor, h.workspaceId, trigger.id, { enabled: false });
-    await expect(h.conclave.triggers.fireWebhook(token, { subject: "x" })).rejects.toMatchObject({ status: 409 });
-    await h.conclave.triggers.remove(h.actor, h.workspaceId, trigger.id);
-    await expect(h.conclave.triggers.fireWebhook(token, { subject: "x" })).rejects.toMatchObject({ status: 404 });
+    await expect(t.receiveWebhook("not-the-token", {})).rejects.toMatchObject({ status: 404 });
+    // A body without what the workflow needs starts nothing, and the log and the trigger say why.
+    await t.receiveWebhook(token, { team: "Billing" });
+    await t.processEvents();
+    const [failed] = await t.events(h.actor, h.workspaceId, trigger.id);
+    expect(failed).toMatchObject({ outcome: "failed" });
+    expect(failed!.reason).toMatch(/Topic/);
+    expect((await t.list(h.actor, h.workspaceId))[0]!.lastError).toMatch(/Topic/);
+
+    await t.update(h.actor, h.workspaceId, trigger.id, { enabled: false });
+    await expect(t.receiveWebhook(token, { subject: "x" })).rejects.toMatchObject({ status: 409 });
+    await t.remove(h.actor, h.workspaceId, trigger.id);
+    await expect(t.receiveWebhook(token, { subject: "x" })).rejects.toMatchObject({ status: 404 });
   });
 
-  it("stops a webhook that is being called in a loop", async () => {
-    const { trigger, hookPath } = await h.conclave.triggers.create(h.actor, h.workspaceId, { name: "Loop", kind: "webhook", taskTypeId: h.taskTypeId, brief: { topic: "{{payload.n}}" } });
+  it("holds events past the hourly limit instead of losing them, and starts one from the log", async () => {
+    const t = h.conclave.triggers;
+    const { trigger, hookPath } = await t.create(h.actor, h.workspaceId, { name: "Loop", kind: "webhook", taskTypeId: h.taskTypeId, brief: { topic: "{{payload.n}}" }, options: { maxPerHour: 2 } });
     const token = hookPath!.split("/").at(-1)!;
-    const first = await h.conclave.triggers.fireWebhook(token, { n: "one" });
-    // Sixty tasks from one trigger within the hour.
-    await h.conclave.db.query(
-      `insert into runs (id, org_id, workspace_id, task_type_id, root_run_id, title, brief, workflow, status, budget_usd, trigger_chain)
-       select gen_random_uuid(), org_id, workspace_id, task_type_id, gen_random_uuid(), 'copy', brief, workflow, 'cancelled', budget_usd, trigger_chain
-         from runs, generate_series(1, 59) where id = $1`,
-      [first.runId],
-    );
-    await expect(h.conclave.triggers.fireWebhook(token, { n: "again" })).rejects.toMatchObject({ status: 429 });
-    expect(trigger.id).toBeTruthy();
+    for (const n of ["one", "two", "three"]) {
+      await t.receiveWebhook(token, { n });
+      await t.processEvents();
+    }
+    const log = await t.events(h.actor, h.workspaceId, trigger.id);
+    expect(log.map((e) => e.outcome)).toEqual(["held", "started", "started"]);
+    expect(log[0]!.reason).toMatch(/already started 2 tasks/);
+    const { runId } = await t.replay(h.actor, h.workspaceId, trigger.id, log[0]!.id);
+    expect((await h.conclave.orchestrator.get(h.actor, runId)).title).toBe("three");
+    expect((await t.events(h.actor, h.workspaceId, trigger.id))[0]).toMatchObject({ outcome: "started", runId });
   });
 
   it("checks what it is given, and runs only while its maker may still run tasks here", async () => {

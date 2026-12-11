@@ -1,5 +1,6 @@
 import { NodeCallError, type CallContext, type GenerateRequest, type GenerateResult, type ModelInfo } from "@conclave/contract";
 import { defineModule, httpError, requireString, statusForError, type ModuleContext } from "@conclave/module-sdk";
+import { describeModel, generateMedia } from "./media";
 
 /**
  * Protocol dock (MOD-004): any endpoint that speaks the OpenAI chat
@@ -11,13 +12,13 @@ export default defineModule({
     version: "0.1.0",
     name: "OpenAI-compatible endpoint",
     description:
-      "Any server that speaks the OpenAI chat completions API: OpenAI, Ollama, vLLM, LM Studio, OpenRouter, Groq, Together and others.",
+      "Any server that speaks the OpenAI chat completions API: OpenAI, Ollama, vLLM, LM Studio, OpenRouter, Groq, Together and others. On OpenAI it also makes images, video and speech.",
     ports: ["model@1"],
     docks: ["protocol"],
     config: [
       { key: "baseUrl", label: "Base URL", type: "url", required: true, placeholder: "https://api.openai.com/v1", help: "The URL that /chat/completions hangs off." },
       { key: "apiKey", label: "API key", type: "secret", required: false, help: "Leave empty for local servers that need no key." },
-      { key: "models", label: "Models", type: "string", required: false, placeholder: "gpt-5.1, llama3.3", help: "Comma-separated. Leave empty to list them from the server." },
+      { key: "models", label: "Models", type: "string", required: false, placeholder: "gpt-5.1, gpt-image-2, sora-2", help: "Comma-separated. Leave empty to list them from the server. Image, video and speech models (gpt-image-2, sora-2, gpt-4o-mini-tts) make files." },
       { key: "inputPricePerMTok", label: "Input price (USD per 1M tokens)", type: "number", required: false, default: 0 },
       { key: "outputPricePerMTok", label: "Output price (USD per 1M tokens)", type: "number", required: false, default: 0 },
     ],
@@ -31,6 +32,8 @@ export default defineModule({
         model: {
           listModels: () => client.listModels(),
           generate: (req, call) => client.generate(req, call),
+          generateMedia: (req, call) =>
+            generateMedia({ baseUrl: client.base, headers: (json = true) => client.authHeaders(json), request: (url, init) => client.send(url, init) }, req, call),
         },
       },
       async health(signal) {
@@ -43,7 +46,7 @@ export default defineModule({
       },
       async discover(signal) {
         const models = await client.listModels(signal);
-        return { models: models.map((m) => ({ id: m.id })) };
+        return { models: models.map((m) => ({ id: m.id, ...(m.makes ? { makes: m.makes } : {}) })) };
       },
     };
   },
@@ -54,6 +57,20 @@ class OpenAICompatibleClient {
 
   constructor(ctx: ModuleContext) {
     this.ctx = ctx;
+  }
+
+  get base(): string {
+    return this.baseUrl;
+  }
+
+  authHeaders(json = true): Record<string, string> {
+    const headers = this.headers();
+    if (!json) delete headers["content-type"];
+    return headers;
+  }
+
+  send(url: string, init: RequestInit): Promise<Response> {
+    return this.request(url, init);
   }
 
   private get baseUrl(): string {
@@ -78,11 +95,11 @@ class OpenAICompatibleClient {
       .split(",")
       .map((m) => m.trim())
       .filter(Boolean);
-    if (configured.length > 0) return configured.map((id) => ({ id, pricing: this.pricing }));
+    if (configured.length > 0) return configured.map((id) => describeModel(id, this.pricing));
 
     const res = await this.request(`${this.baseUrl}/models`, { method: "GET", headers: this.headers(), ...(signal ? { signal } : {}) });
     const body = (await res.json()) as { data?: { id: string }[] };
-    return (body.data ?? []).map((m) => ({ id: m.id, pricing: this.pricing }));
+    return (body.data ?? []).map((m) => describeModel(m.id, this.pricing));
   }
 
   async generate(req: GenerateRequest, call: CallContext): Promise<GenerateResult> {

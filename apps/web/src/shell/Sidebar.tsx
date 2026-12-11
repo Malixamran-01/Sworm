@@ -1,3 +1,4 @@
+import { forgetKept } from "../lib/kept";
 import { topics, type WorkspaceDto } from "@conclave/contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -198,7 +199,10 @@ export function Sidebar({
   const canCreate = useCan("workspace:edit");
   const signOut = useMutation({
     mutationFn: api.signOut,
-    onSuccess: () => replaceSession(qc, null),
+    onSuccess: () => {
+      forgetKept(me.user.id);
+      replaceSession(qc, null);
+    },
   });
   const workspaces = useQuery({
     queryKey: ["workspaces"],

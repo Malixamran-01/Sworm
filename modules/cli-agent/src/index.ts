@@ -1,9 +1,12 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeCallError, type AgentEvent, type ReportedUsage } from "@conclave/contract";
 import { defineModule, type ConclaveModule } from "@conclave/module-sdk";
+
+/** Turns a Claude Code agent may take when the connection sets none: enough for real work, not for a loop. */
+const DEFAULT_TURNS = 30;
 
 /**
  * A coding-agent command-line tool as an Agent-port node: Claude Code, the
@@ -34,6 +37,8 @@ export interface CliAgentOptions {
   ownDevice?: boolean;
   /** Presets this host may run; "*" also allows a custom command. Ignored on a person's own device. */
   allowed?: string[];
+  /** The tool to run when the connection does not say: a Local Bridge target made for one tool. */
+  preset?: string;
 }
 
 interface Preset {
@@ -44,6 +49,10 @@ interface Preset {
   /** The environment variable the tool reads its API key from. */
   keyEnv: string;
   parse(stdout: string): { text: string; usage?: ReportedUsage; error?: string };
+  /** The tool takes its task as a prompt argument, not on standard input: the task goes in a file it is pointed at. */
+  taskFile?: boolean;
+  /** How to check, on a person's computer, that the tool is there and signed in. */
+  check?: { version: string[]; signedIn?: string[] };
 }
 
 interface Settings {
@@ -51,6 +60,8 @@ interface Settings {
   mode: string;
   maxTurns: number;
   withKey: boolean;
+  /** For taskFile tools: the folder holding TASK.md. */
+  taskDir?: string;
 }
 
 const lastJsonLine = (out: string): Record<string, unknown> | null => {
@@ -75,6 +86,7 @@ export const PRESETS: Record<string, Preset> = {
     name: "Claude Code",
     command: "claude",
     keyEnv: "ANTHROPIC_API_KEY",
+    check: { version: ["--version"], signedIn: ["auth", "status"] },
     // Print mode with the piped text as the task. With a key, --bare keeps it from reading any saved sign-in.
     args: (c) => [
       "-p",
@@ -107,9 +119,25 @@ export const PRESETS: Record<string, Preset> = {
     name: "Codex CLI",
     command: "codex",
     keyEnv: "CODEX_API_KEY",
+    check: { version: ["--version"], signedIn: ["login", "status"] },
     // "exec -" reads the whole task from standard input and prints only the final message.
     args: (c) => ["exec", "-", "--skip-git-repo-check", "--sandbox", c.mode || "read-only", ...(c.model ? ["--model", c.model] : [])],
     parse: (stdout) => ({ text: stdout.trim() }),
+  },
+  copilot: {
+    name: "GitHub Copilot CLI",
+    command: "copilot",
+    keyEnv: "COPILOT_GITHUB_TOKEN",
+    taskFile: true,
+    // Programmatic mode takes the prompt as an argument; the task itself stays in a file, never on the command line.
+    args: (c) => [
+      "-p",
+      "Do the task written in TASK.md in the folder added with add-dir, then report what you did and found.",
+      ...(c.taskDir ? ["--add-dir", c.taskDir] : []),
+      ...(c.model ? ["--model", c.model] : []),
+    ],
+    parse: (stdout) => ({ text: stdout.trim() }),
+    check: { version: ["--version"] },
   },
   custom: {
     name: "Another tool",
@@ -151,6 +179,8 @@ interface Run {
   child: ChildProcess | null;
   done: boolean;
   dir: string | null;
+  /** The folder holding TASK.md, for tools that read their task from a file. */
+  taskDir?: string | null;
 }
 
 export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
@@ -168,7 +198,7 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
       ports: ["agent@1"],
       docks: ownDevice ? ["bridge", "sidecar"] : ["built-in"],
       config: [
-        { key: "preset", label: "Tool", type: "string", required: true, default: "claude-code", help: "claude-code, codex, or custom." },
+        { key: "preset", label: "Tool", type: "string", required: !opts.preset, default: opts.preset ?? "claude-code", help: "claude-code, codex, copilot, or custom." },
         {
           key: "apiKey",
           label: "API key",
@@ -186,7 +216,7 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
           help: "Claude Code: a permission mode, such as plan (read and plan only) or acceptEdits. Codex: a sandbox, read-only (the default), workspace-write or danger-full-access.",
         },
         { key: "workdir", label: "Folder to work in", type: "string", help: "A folder that exists on the machine running the tool. Empty: a new empty folder for each run, removed afterwards." },
-        { key: "maxTurns", label: "Most turns", type: "number", help: "Claude Code only." },
+        { key: "maxTurns", label: "Most turns", type: "number", placeholder: String(DEFAULT_TURNS), help: "Claude Code only. Stops an agent that goes round in circles. Blank means 30; 0 means no limit." },
         { key: "timeoutMinutes", label: "Most minutes per run", type: "number", default: 30 },
         { key: "command", label: "Command", type: "string", help: "For custom: the command to run. For the others: where the tool is, if it is not on the PATH." },
         { key: "extraArgs", label: "More arguments", type: "string", help: "Optional, added after the tool's own. The task is never among them: it goes to standard input." },
@@ -201,9 +231,9 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
       let counter = 0;
 
       const plan = () => {
-        const presetName = String(ctx.config.preset || "claude-code").trim();
+        const presetName = String(ctx.config.preset || opts.preset || "claude-code").trim();
         const preset = PRESETS[presetName];
-        if (!preset) throw new NodeCallError("invalid_request", `Tool is "${presetName}". Choose claude-code, codex or custom.`, false);
+        if (!preset) throw new NodeCallError("invalid_request", `Tool is "${presetName}". Choose claude-code, codex, copilot or custom.`, false);
         if (!mayRun(presetName)) {
           throw new NodeCallError(
             "refused",
@@ -219,14 +249,18 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
           throw new NodeCallError("refused", "Only the server admin can point this at another command.", false);
         }
         const words = override ? splitWords(override) : [preset.command];
-        const settings: Settings = { model: String(ctx.config.model ?? "").trim(), mode: String(ctx.config.mode ?? "").trim(), maxTurns: Math.max(0, Math.floor(Number(ctx.config.maxTurns) || 0)), withKey: !!key };
-        const argv = [...words, ...preset.args(settings), ...splitWords(String(ctx.config.extraArgs ?? ""))];
-        // Nothing the shell would read as more than a word; the task itself is never here.
-        const unsafe = argv.find((a) => /["&|<>^%!`\r\n]/.test(a));
-        if (unsafe) throw new NodeCallError("invalid_request", `An argument has a character that is not allowed: ${unsafe.slice(0, 40)}`, false);
+        const settings: Settings = { model: String(ctx.config.model ?? "").trim(), mode: String(ctx.config.mode ?? "").trim(), maxTurns: Math.max(0, Math.floor(Number(ctx.config.maxTurns ?? DEFAULT_TURNS) || 0)), withKey: !!key };
+        const argvFor = (taskDir?: string) => {
+          const argv = [...words, ...preset.args({ ...settings, ...(taskDir ? { taskDir } : {}) }), ...splitWords(String(ctx.config.extraArgs ?? ""))];
+          // Nothing the shell would read as more than a word; the task itself is never here.
+          const unsafe = argv.find((a) => /["&|<>^%!`\r\n]/.test(a));
+          if (unsafe) throw new NodeCallError("invalid_request", `An argument has a character that is not allowed: ${unsafe.slice(0, 40)}`, false);
+          return argv;
+        };
+        const argv = argvFor(preset.taskFile ? tmpdir() : undefined);
         const workdir = String(ctx.config.workdir ?? "").trim();
         if (workdir && (!existsSync(workdir) || !statSync(workdir).isDirectory())) throw new NodeCallError("not_found", `There is no folder "${workdir}" on this machine.`, false);
-        return { preset, presetName, argv, key, workdir, timeoutMs: Math.max(1, Number(ctx.config.timeoutMinutes) || 30) * 60_000 };
+        return { preset, presetName, argv, argvFor, key, workdir, timeoutMs: Math.max(1, Number(ctx.config.timeoutMinutes) || 30) * 60_000 };
       };
 
       const start = (argv: string[], cwd: string, env: Record<string, string>): ChildProcess => {
@@ -243,6 +277,7 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
         if (event.type === "completed" || event.type === "failed") {
           run.done = true;
           if (run.dir) rmSync(run.dir, { recursive: true, force: true, maxRetries: 3 });
+          if (run.taskDir) rmSync(run.taskDir, { recursive: true, force: true, maxRetries: 3 });
         }
         for (const w of run.wake) w();
         run.wake.clear();
@@ -261,12 +296,20 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
               const run: Run = { events: [], wake: new Set(), child: null, done: false, dir };
               runs.set(id, run);
               const task = input.data && Object.keys(input.data).length ? `${input.text}\n\nData:\n${JSON.stringify(input.data, null, 2)}` : input.text;
+              // A tool that cannot read standard input gets the task in its own folder, removed with the run.
+              let taskDir: string | null = null;
+              if (p.preset.taskFile) {
+                taskDir = mkdtempSync(join(tmpdir(), "conclave-task-"));
+                writeFileSync(join(taskDir, "TASK.md"), task, "utf8");
+              }
+              run.taskDir = taskDir;
+              const argv = taskDir ? p.argvFor(taskDir) : p.argv;
 
               let child: ChildProcess;
               try {
                 const gateway = call.call.gateway;
                 child = start(
-                  p.argv,
+                  argv,
                   p.workdir || dir!,
                   toolEnv({
                     ...(p.key && p.preset.keyEnv ? { [p.preset.keyEnv]: p.key } : {}),
@@ -277,6 +320,7 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
               } catch (err) {
                 runs.delete(id);
                 if (dir) rmSync(dir, { recursive: true, force: true });
+                if (taskDir) rmSync(taskDir, { recursive: true, force: true });
                 throw new NodeCallError("unavailable", `Could not start ${p.preset.name}: ${err instanceof Error ? err.message : String(err)}`, false);
               }
               run.child = child;
@@ -382,6 +426,7 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
           for (const run of runs.values()) {
             if (!run.done) run.child?.kill();
             if (run.dir) rmSync(run.dir, { recursive: true, force: true });
+            if (run.taskDir) rmSync(run.taskDir, { recursive: true, force: true });
           }
         },
       };
@@ -391,3 +436,35 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
 
 /** For servers: nothing is allowed until the admin lists presets. */
 export default cliAgent();
+
+/** The tools a person can use on their own plan, through the Local Bridge on their computer. */
+export const PLAN_TOOLS: Record<string, { preset: string; login: string; plan: string }> = {
+  claude: { preset: "claude-code", login: "Run claude, then /login, and choose your Claude subscription", plan: "Claude Pro or Max" },
+  codex: { preset: "codex", login: "Run codex login and choose Sign in with ChatGPT", plan: "ChatGPT Plus, Pro, Business or Enterprise" },
+  copilot: { preset: "copilot", login: "Run copilot, then /login, and sign in with GitHub", plan: "GitHub Copilot Pro, Pro+, Business or Enterprise" },
+};
+
+/**
+ * On a person's own computer: is the tool installed, and (where the tool can
+ * say) signed in? Reads only what the tool itself prints; never its files.
+ */
+export function checkTool(presetName: string): { installed: boolean; version: string | null; signedIn: boolean | null; detail: string } {
+  const preset = PRESETS[presetName];
+  if (!preset?.check) return { installed: false, version: null, signedIn: null, detail: `No check for "${presetName}".` };
+  const run = (args: string[]) =>
+    spawnSync(process.platform === "win32" ? [preset.command, ...args].join(" ") : preset.command, process.platform === "win32" ? [] : args, {
+      shell: process.platform === "win32",
+      encoding: "utf8",
+      timeout: 15_000,
+      windowsHide: true,
+      env: toolEnv({}),
+    });
+  const v = run(preset.check.version);
+  if (v.error || v.status !== 0) return { installed: false, version: null, signedIn: null, detail: `${preset.name} is not installed here (no "${preset.command}" on the PATH).` };
+  const version = `${v.stdout ?? ""}`.trim().split(/\r?\n/)[0]?.slice(0, 80) || null;
+  if (!preset.check.signedIn) return { installed: true, version, signedIn: null, detail: `${preset.name} ${version ?? ""} is installed. It cannot say whether it is signed in; the first task will show.`.replace(/\s+/g, " ") };
+  const s = run(preset.check.signedIn);
+  const out = `${s.stdout ?? ""} ${s.stderr ?? ""}`;
+  const signedIn = s.status === 0 && !/not logged in|not signed in|"loggedIn"\s*:\s*false/i.test(out);
+  return { installed: true, version, signedIn, detail: signedIn ? `${preset.name} is installed and signed in.` : `${preset.name} is installed but not signed in.` };
+}

@@ -595,4 +595,219 @@ create index custom_plugins_org on custom_plugins (org_id);
 alter table connections add column if not exists plugin_id text;
 `,
   },
+  {
+    id: "0012_personal_connections",
+    sql: `
+-- A connection on one person's own plan (Sign in with ChatGPT, or a tool signed in on their computer):
+-- only tasks that person starts may use it.
+alter table connections add column if not exists personal_user_id uuid references users(id);
+`,
+  },
+  {
+    id: "0013_rule_approvals",
+    sql: `
+-- "step": an Approval step or an agent's question. "rule": a step paused because a rule says
+-- "Ask first" before it uses a connection or tool; approving lets that step run.
+alter table approvals add column if not exists kind text not null default 'step';
+`,
+  },
+  {
+    id: "0014_files",
+    sql: `
+-- Files steps make: images, videos and sounds. The bytes live here so a backup holds them too;
+-- they go when the task's workspace or org goes.
+create table if not exists files (
+  id uuid primary key,
+  org_id uuid not null references orgs(id) on delete cascade,
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  run_id uuid references runs(id) on delete cascade,
+  step_id uuid,
+  kind text not null,
+  mime_type text not null,
+  name text not null,
+  bytes int not null,
+  width int,
+  height int,
+  seconds numeric(10,2),
+  data bytea not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists files_run on files (run_id);
+-- The files a step made, and the ones that are part of a task's result: [{id, kind, mimeType, name, bytes, ...}].
+alter table run_steps add column if not exists files jsonb;
+alter table runs add column if not exists files jsonb;
+`,
+  },
+{
+    id: "0015_channels",
+    sql: `
+-- Channels: a chat, Slack channel or email list linked to a workspace. Results, approvals and
+-- problems go out to it; messages in it can start tasks and answer approvals.
+create table if not exists channels (
+  id uuid primary key,
+  org_id uuid not null references orgs(id) on delete cascade,
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  connection_id uuid not null references connections(id) on delete cascade,
+  name text not null,
+  address text not null,
+  sends jsonb not null default '["results","approvals","problems"]',
+  task_type_id uuid references task_types(id) on delete set null,
+  who_can_start text not null default 'linked',
+  enabled boolean not null default true,
+  created_by uuid references users(id),
+  last_sent_at timestamptz,
+  last_received_at timestamptz,
+  last_error text,
+  created_at timestamptz not null default now()
+);
+create index if not exists channels_ws on channels (workspace_id);
+create unique index if not exists channels_address on channels (connection_id, address);
+
+-- A person's account in a chat app, linked to their Conclave account with a one-time code.
+create table if not exists channel_identities (
+  connection_id uuid not null references connections(id) on delete cascade,
+  external_id text not null,
+  org_id uuid not null references orgs(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  external_name text,
+  created_at timestamptz not null default now(),
+  primary key (connection_id, external_id)
+);
+create table if not exists channel_link_codes (
+  code_hash text primary key,
+  org_id uuid not null references orgs(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  connection_id uuid not null references connections(id) on delete cascade,
+  expires_at timestamptz not null
+);
+
+-- Every message in and out. Out: one per event (event_key), so nothing is sent twice.
+create table if not exists channel_messages (
+  id uuid primary key,
+  org_id uuid not null references orgs(id) on delete cascade,
+  channel_id uuid not null references channels(id) on delete cascade,
+  direction text not null,
+  status text not null,
+  event_key text,
+  run_id uuid references runs(id) on delete set null,
+  approval_id uuid references approvals(id) on delete set null,
+  external_id text,
+  thread text,
+  reply_key text,
+  sender text,
+  payload jsonb,
+  text text not null default '',
+  error text,
+  attempts int not null default 0,
+  next_try_at timestamptz,
+  created_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+create unique index if not exists channel_messages_event on channel_messages (channel_id, event_key) where event_key is not null;
+create index if not exists channel_messages_channel on channel_messages (channel_id, created_at desc);
+create index if not exists channel_messages_run on channel_messages (run_id) where run_id is not null;
+create index if not exists channel_messages_reply on channel_messages (reply_key) where reply_key is not null;
+create index if not exists channel_messages_pending on channel_messages (next_try_at) where status = 'pending';
+
+-- Where polling left off, per connection.
+create table if not exists channel_cursors (
+  connection_id uuid primary key references connections(id) on delete cascade,
+  cursor text,
+  updated_at timestamptz not null default now()
+);
+
+-- Inbox items the channels have looked at. Earlier ones are not sent anywhere.
+alter table inbox_items add column if not exists channels_done boolean not null default false;
+update inbox_items set channels_done = true where not channels_done;
+create index if not exists inbox_items_channels on inbox_items (created_at) where not channels_done;
+`,
+  },
+  {
+    id: "0016_event_triggers",
+    sql: `
+-- Triggers from other systems' events. Every event is kept first, deduplicated on the
+-- sender's own id, and only then matched to triggers, so retries never start a second task
+-- and every event can be looked at and replayed.
+alter table triggers add column if not exists connection_id uuid references connections(id) on delete cascade;
+alter table triggers add column if not exists event_types text[] not null default '{}';
+alter table triggers add column if not exists filter jsonb;
+alter table triggers add column if not exists options jsonb not null default '{}';
+alter table triggers add column if not exists last_event_at timestamptz;
+create index if not exists triggers_connection on triggers (connection_id) where kind = 'event';
+
+create table trigger_events (
+  id uuid primary key,
+  org_id uuid not null references orgs(id),
+  -- A connection's id, or "webhook:<trigger id>" for a trigger's own address.
+  source text not null,
+  external_id text not null,
+  type text not null,
+  subject text,
+  summary text,
+  link text,
+  actor jsonb,
+  data jsonb,
+  duplicates integer not null default 0,
+  received_at timestamptz not null default now(),
+  -- A worker holds the event while it matches it; one that dies lets go when this passes.
+  leased_until timestamptz,
+  processed_at timestamptz,
+  unique (source, external_id)
+);
+create index trigger_events_pending on trigger_events (received_at) where processed_at is null;
+create index trigger_events_received on trigger_events (received_at);
+
+-- What one event did for one trigger. The key makes "one start per event per trigger" hold
+-- even if two workers see the same event.
+create table trigger_matches (
+  event_id uuid not null references trigger_events(id) on delete cascade,
+  trigger_id uuid not null references triggers(id) on delete cascade,
+  outcome text not null,
+  reason text,
+  run_id uuid,
+  created_at timestamptz not null default now(),
+  primary key (event_id, trigger_id)
+);
+create index trigger_matches_trigger on trigger_matches (trigger_id, created_at desc);
+
+create table trigger_cursors (
+  connection_id uuid primary key references connections(id) on delete cascade,
+  cursor text,
+  updated_at timestamptz not null default now()
+);
+`,
+  },
+  {
+    id: "0017_loop_guards",
+    sql: `
+-- Loop guards between tasks. An event keeps a fingerprint (itself without ids, times and
+-- numbers) and a SimHash of its words, so a loop that sends the same thing under new ids
+-- is still recognised; and the task whose call to this server produced it, so a chain of
+-- triggers set off by tasks can be followed and cut.
+alter table trigger_events add column if not exists fingerprint text;
+alter table trigger_events add column if not exists simhash text;
+alter table trigger_events add column if not exists cause_run_id uuid;
+create index if not exists trigger_matches_trigger on trigger_matches (trigger_id, outcome);
+`,
+  },
+  {
+    id: "0018_write_journal",
+    sql: `
+-- What tasks wrote to outside apps (a comment, a chat message, an email), kept for a day as
+-- hashes of the text. Most apps drop Conclave's cause header, so an event that comes back
+-- repeating a task's own words is linked to that task this way instead.
+create table if not exists outbound_writes (
+  id uuid primary key,
+  org_id uuid not null references orgs(id) on delete cascade,
+  root_run_id uuid not null,
+  run_id uuid not null,
+  step_id uuid,
+  target text not null,
+  keys jsonb not null,
+  at timestamptz not null default now()
+);
+create index if not exists outbound_writes_org_at on outbound_writes (org_id, at desc);
+alter table trigger_events add column if not exists echo_of text;
+`,
+  },
 ];

@@ -8,7 +8,7 @@ COPY . .
 # Local models: llama.cpp's CPU build always. The CUDA and Vulkan builds add about 600 MB and need
 # the GPU passed through (compose.gpu.yaml), so they stay only with --build-arg LLAMA_GPU=keep.
 ARG LLAMA_GPU=none
-RUN npm ci --no-audit --no-fund && npm run build:web && npm prune --omit=dev --no-audit --no-fund  && if [ "$LLAMA_GPU" != "keep" ]; then rm -rf node_modules/@node-llama-cpp/linux-*-cuda* node_modules/@node-llama-cpp/linux-*-vulkan; fi
+RUN npm ci --no-audit --no-fund && npm run build:web && npm run build:bridge && npm prune --omit=dev --no-audit --no-fund  && if [ "$LLAMA_GPU" != "keep" ]; then rm -rf node_modules/@node-llama-cpp/linux-*-cuda* node_modules/@node-llama-cpp/linux-*-vulkan; fi
 
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production \

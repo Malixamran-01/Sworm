@@ -12,8 +12,14 @@ import { duration, money, plural } from "../../lib/format";
 import { initials, moduleLook } from "../../lib/palette";
 import { ExecutionMap } from "./ExecutionMap";
 import { markFor } from "../../shell/Sidebar";
-import { Mark, markForModule, WorkspaceMark, type MarkName } from "../../ui/marks";
 import {
+  Mark,
+  markForModule,
+  WorkspaceMark,
+  type MarkName,
+} from "../../ui/marks";
+import {
+  Loader,
   Button,
   Card,
   cx,
@@ -24,6 +30,7 @@ import {
   Segmented,
   Tile,
 } from "../../ui";
+import { useKept } from "../../lib/kept";
 
 type Period = "7" | "30" | "90";
 type Tab = "spend" | "map" | "audit";
@@ -138,7 +145,7 @@ function DailyChart({
   days: number;
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const [table, setTable] = useState(false);
+  const [table, setTable] = useKept("insights:as-table", false);
   const max = Math.max(...data.map((d) => d.costUsd), 0);
   const top = max > 0 ? max * 1.15 : 1;
   const W = 720;
@@ -401,7 +408,13 @@ function Spend({ days }: { days: number }) {
     queryKey: ["usage", days],
     queryFn: () => api.usage(days),
   });
-  if (usage.isLoading) return <p className="text-muted">Loading…</p>;
+  if (usage.isLoading)
+    return (
+      <p className="flex items-center gap-2 text-muted">
+        <Loader size={14} />
+        Loading…
+      </p>
+    );
   if (usage.error || !usage.data)
     return <ErrorNote error={usage.error ?? new Error("Could not load.")} />;
   const u = usage.data;
@@ -814,7 +827,7 @@ function detailText(e: AuditEntryDto): string {
 }
 
 function Audit() {
-  const [area, setArea] = useState("");
+  const [area, setArea] = useKept("insights:audit-area", "");
   const audit = useInfiniteQuery({
     queryKey: ["audit", area],
     queryFn: ({ pageParam }) =>
@@ -835,7 +848,12 @@ function Audit() {
         options={AREAS}
       />
       <ErrorNote error={audit.error} />
-      {audit.isLoading ? <p className="text-muted">Loading…</p> : null}
+      {audit.isLoading ? (
+        <p className="flex items-center gap-2 text-muted">
+          <Loader size={14} />
+          Loading…
+        </p>
+      ) : null}
       {entries.length ? (
         <Card className="overflow-hidden">
           <ol className="m-0 list-none p-0">
@@ -898,8 +916,8 @@ function Audit() {
 /** Spend, reliability and the audit trail across every workspace: the control plane's view of itself. */
 export function InsightsPage() {
   const canAudit = useCan("org:manage");
-  const [tab, setTab] = useState<Tab>("spend");
-  const [period, setPeriod] = useState<Period>("30");
+  const [tab, setTab] = useKept<Tab>("insights:tab", "spend");
+  const [period, setPeriod] = useKept<Period>("insights:period", "30");
   return (
     <main className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-4 py-6 md:px-8 md:py-8">
       <PageHeader
