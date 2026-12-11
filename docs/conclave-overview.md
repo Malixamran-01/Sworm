@@ -290,6 +290,10 @@ Built after the 10 November guide:
   chains are traced and cut at 3, and a journal of what tasks write outside links their echoes back to them
   when an app drops the header; near-identical events are held; workspaces hold automatic starts on a burst or
   fast spend; schedules skip while busy; chats cap and ignore repeats and bots; email follows RFC 3834.
+- **From the Map to the traces:** clicking a line on Insights → Map opens the tasks behind it, each linked to
+  its trace.
+- **Warnings for write tools in the editor:** a tool step that changes things outside, with no approval
+  before it and no rule for the tool, is marked, with a one-click Allow this tool here.
 - **Event triggers:** GitHub, feeds and signed webhooks as the trigger port, through one event inbox with
   dedupe, conditions, loop guards, a log, dry runs and replay.
 
@@ -308,7 +312,8 @@ Everything after the MVP, with full plans where they exist, is in one file: [aft
 - The rest of the Local Bridge's protections, with a desktop app: keys in the system keychain, sandboxed
   targets, local prompts, rate limits.
 - Running local-model inference in a separate process.
-- Fuzzier loop guards (near-identical inputs) and chains of triggers.
+- The rest of the loop guards (see after-mvp.md): outside agents' writes, marks on everything Conclave posts,
+  an A2A hop count, nudges before stops, pause and resume on budget.
 - More event sources and the rest of the event trigger plan (see after-mvp.md).
 - More channels after the MVP, each one module on the channel port: Discord, Microsoft Teams, WhatsApp, Google
   Chat, Mattermost, Matrix, SMS and a generic webhook channel, with others on demand.

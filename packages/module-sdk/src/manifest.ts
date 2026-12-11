@@ -19,11 +19,16 @@ const portRefSchema = z.string().refine(
 export const configFieldSchema = z.object({
   key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),
   label: z.string(),
-  type: z.enum(["string", "url", "secret", "number"]),
+  /** choices: tick any of `options`; the value is the ticked values, comma-separated. */
+  type: z.enum(["string", "url", "secret", "number", "choices"]),
   required: z.boolean().default(false),
   placeholder: z.string().optional(),
   help: z.string().optional(),
   default: z.union([z.string(), z.number()]).optional(),
+  options: z
+    .array(z.object({ value: z.string().regex(/^[A-Za-z0-9_.:-]+$/), label: z.string(), help: z.string().optional() }))
+    .max(50)
+    .optional(),
 });
 export type ConfigField = z.infer<typeof configFieldSchema>;
 

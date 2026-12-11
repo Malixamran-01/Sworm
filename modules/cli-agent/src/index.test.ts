@@ -70,6 +70,14 @@ describe("command-line agent", () => {
     expect(s.codexKey).toBeNull();
   });
 
+  it("grants Claude Code only the ticked, known tools", async () => {
+    await runTask(make({ preset: "claude-code", command, allowedTools: "WebSearch,WebFetch,Nonsense" }), "Find the trends");
+    const args = seen().args;
+    expect(args.slice(args.indexOf("--allowedTools"), args.indexOf("--allowedTools") + 2)).toEqual(["--allowedTools", "WebSearch,WebFetch"]);
+    await runTask(make({ preset: "claude-code", command, allowedTools: "" }), "Find the trends");
+    expect(seen().args).not.toContain("--allowedTools");
+  });
+
   it("on a person's own computer, runs the tool as it is signed in there and charges nothing", async () => {
     const instance = make({ preset: "claude-code", command });
     expect(await instance.health()).toMatchObject({ status: "working", detail: expect.stringContaining("as it is signed in on this computer") });

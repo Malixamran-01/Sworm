@@ -1,5 +1,5 @@
 import { PLUGIN_CATEGORIES, type PluginCategory, type WorkspaceDetailDto } from "@conclave/contract";
-import { Logos, readFile, workspaceOfFile, type Conclave, type LogoKind } from "@conclave/core";
+import { ConclaveError, Logos, readFile, workspaceOfFile, type Conclave, type LogoKind } from "@conclave/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { param, principal, workspaceOfApproval, workspaceOfTask } from "../auth/guard";
@@ -385,6 +385,15 @@ export function workRoutes(app: FastifyInstance, conclave: Conclave) {
   app.get("/v1/insights/map", { config: { guard: { auth: "user", perm: "workspace:read" } } }, async (req) => {
     const q = z.object({ days: z.coerce.number().int().optional() }).parse(req.query);
     return conclave.insights.map(principal(req), q.days ?? 30);
+  });
+  // The tasks behind one line of the map.
+  app.get("/v1/insights/map/tasks", { config: { guard: { auth: "user", perm: "workspace:read" } } }, async (req) => {
+    const q = z
+      .object({ days: z.coerce.number().int().optional(), workspace: uuid.optional(), connection: uuid.optional(), from: uuid.optional(), to: uuid.optional() })
+      .parse(req.query);
+    const line = q.workspace && q.connection ? { kind: "call" as const, workspaceId: q.workspace, connectionId: q.connection } : q.from && q.to ? { kind: "handoff" as const, fromWorkspaceId: q.from, toWorkspaceId: q.to } : null;
+    if (!line) throw new ConclaveError(422, "The request is not valid", "Give a workspace and a connection, or the workspaces work was handed from and to.");
+    return conclave.insights.mapTasks(principal(req), line, q.days ?? 30);
   });
   // The audit trail names people and what they did across the organisation, so only its managers read it.
   app.get("/v1/audit", { config: { guard: { auth: "user", perm: "org:manage" } } }, async (req) => {

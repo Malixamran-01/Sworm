@@ -38,6 +38,8 @@ import type {
   UsageInsightsDto,
   AuditPageDto,
   ExecutionMapDto,
+  MapLine,
+  MapLineTasksDto,
   TriggerDto,
   TriggerInput,
   ChannelDto,
@@ -572,6 +574,11 @@ export const api = {
   trace: (id: string) => request<TraceDto>("GET", `/v1/tasks/${id}/trace`),
   executionMap: (days: number) =>
     request<ExecutionMapDto>("GET", `/v1/insights/map?days=${days}`),
+  mapLineTasks: (line: MapLine, days: number) =>
+    request<MapLineTasksDto>(
+      "GET",
+      `/v1/insights/map/tasks?days=${days}&${line.kind === "call" ? `workspace=${line.workspaceId}&connection=${line.connectionId}` : `from=${line.fromWorkspaceId}&to=${line.toWorkspaceId}`}`,
+    ),
   // Schedules and webhooks that start tasks.
   triggers: (workspaceId: string) =>
     request<TriggerDto[]>("GET", `/v1/workspaces/${workspaceId}/triggers`),

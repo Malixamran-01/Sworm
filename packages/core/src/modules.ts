@@ -57,6 +57,7 @@ export function toModuleDto(manifest: ModuleManifest, source: ModuleDto["source"
       ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}),
       ...(f.help !== undefined ? { help: f.help } : {}),
       ...(f.default !== undefined ? { default: f.default } : {}),
+      ...(f.options ? { options: f.options.map((o) => ({ ...o })) } : {}),
     })),
   };
 }

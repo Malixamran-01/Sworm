@@ -281,7 +281,14 @@ describe("Local Bridge", () => {
     const { ws, taskTypeId } = await workspace(conn.id, "agent@1", "brief");
     const run = await waitFor(await start(ws.id, taskTypeId, "harbours"), (r) => r.status === "succeeded", 40_000);
     expect(run.output).toMatch(/^Brief\n\nIn one line: Brief me on harbours\./);
-    expect(readFileSync(join(home, "activity.log"), "utf8")).toMatch(/sample agent\.startRun/);
+    expect(readFileSync(join(home, "activity.log"), "utf8")).toMatch(/sample \(connection [0-9a-f]{8}\) agent\.startRun/);
+
+    // A second connection to the same target gets its own process there, with its own settings.
+    const other = (await api<ConnectionDto>("POST", "/v1/connections", { moduleId: "conclave/bridge", name: "Laptop agent, careful", values: { device: "Ada's laptop", target: "sample", mode: "plan" } })).body;
+    expect((await api<ConnectionTestDto>("POST", `/v1/connections/${other.id}/test`)).body).toMatchObject({ ok: true });
+    const activity = readFileSync(join(home, "activity.log"), "utf8");
+    expect(activity).toContain(`sample (connection ${conn.id.slice(0, 8)}) initialize`);
+    expect(activity).toContain(`sample (connection ${other.id.slice(0, 8)}) initialize`);
 
     // Removing the device cuts it off at once.
     expect((await api("DELETE", `/v1/devices/${device.deviceId}`)).status).toBe(204);

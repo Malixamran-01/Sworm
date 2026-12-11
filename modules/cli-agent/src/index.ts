@@ -55,9 +55,20 @@ interface Preset {
   check?: { version: string[]; signedIn?: string[] };
 }
 
+/** Claude Code's tools that need a grant in print mode; reading files in its folder never does. */
+export const AGENT_TOOLS = [
+  { value: "WebSearch", label: "Search the web" },
+  { value: "WebFetch", label: "Read web pages" },
+  { value: "Edit", label: "Change files in its folder" },
+  { value: "Write", label: "Create files in its folder" },
+  { value: "Bash", label: "Run commands", help: "Any command on the computer it runs on. Give it only to an agent you trust with that computer" },
+];
+
 interface Settings {
   model: string;
   mode: string;
+  /** Tools granted without asking (Claude Code's --allowedTools). */
+  allowedTools: string[];
   maxTurns: number;
   withKey: boolean;
   /** For taskFile tools: the folder holding TASK.md. */
@@ -97,6 +108,7 @@ export const PRESETS: Record<string, Preset> = {
       ...(c.model ? ["--model", c.model] : []),
       ...(c.maxTurns ? ["--max-turns", String(c.maxTurns)] : []),
       ...(c.mode ? ["--permission-mode", c.mode] : []),
+      ...(c.allowedTools.length ? ["--allowedTools", c.allowedTools.join(",")] : []),
     ],
     parse(stdout) {
       const obj = lastJsonLine(stdout);
@@ -158,6 +170,15 @@ export const PRESETS: Record<string, Preset> = {
   },
 };
 
+/** The ticked tools, known ones only: a value from an older or edited config never reaches the command line unchecked. */
+export function allowedToolsOf(raw: unknown): string[] {
+  const known = new Set(AGENT_TOOLS.map((t) => t.value));
+  return String(raw ?? "")
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => known.has(v));
+}
+
 /** Split a command line into words; quotes group, nothing else is interpreted. */
 export function splitWords(line: string): string[] {
   const out: string[] = [];
@@ -215,6 +236,13 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
           type: "string",
           help: "Claude Code: a permission mode, such as plan (read and plan only) or acceptEdits. Codex: a sandbox, read-only (the default), workspace-write or danger-full-access.",
         },
+        {
+          key: "allowedTools",
+          label: "Allowed tools",
+          type: "choices",
+          options: AGENT_TOOLS,
+          help: "Claude Code only. What it may use without asking; anything not ticked is refused. Reading files in its folder is always allowed.",
+        },
         { key: "workdir", label: "Folder to work in", type: "string", help: "A folder that exists on the machine running the tool. Empty: a new empty folder for each run, removed afterwards." },
         { key: "maxTurns", label: "Most turns", type: "number", placeholder: String(DEFAULT_TURNS), help: "Claude Code only. Stops an agent that goes round in circles. Blank means 30; 0 means no limit." },
         { key: "timeoutMinutes", label: "Most minutes per run", type: "number", default: 30 },
@@ -249,7 +277,7 @@ export function cliAgent(opts: CliAgentOptions = {}): ConclaveModule {
           throw new NodeCallError("refused", "Only the server admin can point this at another command.", false);
         }
         const words = override ? splitWords(override) : [preset.command];
-        const settings: Settings = { model: String(ctx.config.model ?? "").trim(), mode: String(ctx.config.mode ?? "").trim(), maxTurns: Math.max(0, Math.floor(Number(ctx.config.maxTurns ?? DEFAULT_TURNS) || 0)), withKey: !!key };
+        const settings: Settings = { model: String(ctx.config.model ?? "").trim(), mode: String(ctx.config.mode ?? "").trim(), allowedTools: allowedToolsOf(ctx.config.allowedTools), maxTurns: Math.max(0, Math.floor(Number(ctx.config.maxTurns ?? DEFAULT_TURNS) || 0)), withKey: !!key };
         const argvFor = (taskDir?: string) => {
           const argv = [...words, ...preset.args({ ...settings, ...(taskDir ? { taskDir } : {}) }), ...splitWords(String(ctx.config.extraArgs ?? ""))];
           // Nothing the shell would read as more than a word; the task itself is never here.

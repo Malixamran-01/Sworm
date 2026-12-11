@@ -243,6 +243,18 @@
     outline-offset: 2px;
   }
 
+  /* The Map's lines take clicks through a wider, invisible copy: it shows itself on hover and focus. */
+  .map-line {
+    transition: stroke 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .map-line:hover {
+    stroke: rgba(237, 237, 237, 0.06);
+  }
+  .map-line:focus-visible {
+    outline: none;
+    stroke: rgba(157, 180, 240, 0.3);
+  }
+
   /* Money, counts, ids and times line up in columns. */
   .font-mono,
   code,

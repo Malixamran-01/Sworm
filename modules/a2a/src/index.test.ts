@@ -169,6 +169,65 @@ describe("A2A protocol dock", () => {
     expect((await down.health()).status).toBe("unreachable");
   });
 
+  it.each(["1.0", "0.3"] as const)("follows a streaming %s agent live, picks the stream up again after a question, and reads usage from the last update", async (wire) => {
+    const v1 = wire === "1.0";
+    const state = (x: string) => (v1 ? `TASK_STATE_${x.toUpperCase().replace(/-/g, "_")}` : x);
+    const text = (t: string) => (v1 ? { text: t } : { kind: "text", text: t });
+    const status = (x: string, note?: string, metadata?: Record<string, unknown>) =>
+      v1
+        ? { statusUpdate: { taskId: "t1", status: { state: state(x), ...(note ? { message: { parts: [text(note)] } } : {}) }, ...(metadata ? { metadata } : {}) } }
+        : { kind: "status-update", taskId: "t1", status: { state: x, ...(note ? { message: { parts: [text(note)] } } : {}) }, final: x !== "working", ...(metadata ? { metadata } : {}) };
+    const card = v1
+      ? { name: "Streamer", capabilities: { streaming: true }, supportedInterfaces: [{ url: "https://agent.test/rpc", protocolBinding: "JSONRPC", protocolVersion: "1.0" }] }
+      : { name: "Streamer", capabilities: { streaming: true }, url: "https://agent.test/rpc", protocolVersion: "0.3.0" };
+    let answered = false;
+    const methods: string[] = [];
+    const sse = (results: unknown[]) =>
+      new Response(results.map((r, i) => `data: ${JSON.stringify({ jsonrpc: "2.0", id: String(i), result: r })}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/.well-known/agent-card.json") return Response.json(card);
+      const body = JSON.parse(String(init?.body)) as { id: string; method: string };
+      methods.push(body.method);
+      const ok = (result: unknown) => Response.json({ jsonrpc: "2.0", id: body.id, result });
+      if (body.method === (v1 ? "SendMessage" : "message/send")) {
+        if (methods.filter((m) => m === body.method).length > 1) answered = true;
+        const task = { id: "t1", contextId: "c1", status: { state: state("submitted") } };
+        return ok(v1 ? { task } : { kind: "task", ...task });
+      }
+      if (body.method === (v1 ? "SubscribeToTask" : "tasks/resubscribe")) {
+        // The first stream stops at a question; the second, after the answer, runs to the end.
+        return answered
+          ? sse([status("working", "Writing"), status("completed", undefined, { usage: { costUsd: 0.004 } })])
+          : sse([status("working", "Reading"), status("input-required", "Who is it for?")]);
+      }
+      if (body.method === (v1 ? "GetTask" : "tasks/get")) {
+        const task = answered
+          ? { id: "t1", contextId: "c1", status: { state: state("completed") }, artifacts: [{ artifactId: "a", parts: [text("Done for the board")] }] }
+          : { id: "t1", contextId: "c1", status: { state: state("input-required"), message: { parts: [text("Who is it for?")] } } };
+        return ok(v1 ? task : { kind: "task", ...task });
+      }
+      return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "no" } });
+    }) as typeof fetch;
+    const agent = a2a.create({ config: { url: "https://agent.test", pollSeconds: 0 }, secrets: {}, fetch: fetchImpl, log: { info() {}, warn() {} } }).ports.agent!;
+    const handle = await agent.startRun({ text: "the ferry" }, testCallContext());
+    const seen: AgentEvent[] = [];
+    for await (const event of agent.streamEvents(handle, testCallContext())) {
+      seen.push(event);
+      if (event.type === "needs_input") await agent.provideInput(handle, "the board", testCallContext());
+    }
+    expect(seen).toEqual([
+      { type: "progress", text: "Reading" },
+      { type: "needs_input", prompt: "Who is it for?" },
+      { type: "progress", text: "Writing" },
+      { type: "completed", text: "Done for the board", usage: { costUsd: 0.004 } },
+    ]);
+    // Live, not asked over and over: a second stream after the question, and one read of the finished task.
+    const sub = v1 ? "SubscribeToTask" : "tasks/resubscribe";
+    expect(methods.filter((m) => m === sub)).toHaveLength(2);
+    expect(methods.filter((m) => m === (v1 ? "GetTask" : "tasks/get"))).toHaveLength(1);
+  });
+
   it("reads both spellings of a task state", () => {
     expect(taskState("TASK_STATE_INPUT_REQUIRED")).toBe("input-required");
     expect(taskState("input-required")).toBe("input-required");

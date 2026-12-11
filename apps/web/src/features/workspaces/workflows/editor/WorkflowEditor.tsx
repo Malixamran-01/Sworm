@@ -27,6 +27,7 @@ import { useKept } from "../../../../lib/kept";
 import { PluginCatalog } from "../../../connections/PluginCatalog";
 import { useWorkspace } from "../../WorkspaceLayout";
 import { Canvas, type Selection } from "./Canvas";
+import { useWriteToolChecks } from "./writeTools";
 import {
   connect,
   disconnect,
@@ -300,6 +301,9 @@ export function WorkflowEditor() {
     },
   });
 
+  // Write tools that would stop every run to ask a person, or that a rule never allows.
+  const writeChecks = useWriteToolChecks(ws.data, draft);
+
   if (!ws.data) return null;
   if (!isNew && !source && !h) {
     return (
@@ -365,6 +369,10 @@ export function WorkflowEditor() {
       if (!r) warnings.set(s.key, "choose a role");
       else if ((!r.connectionId || !r.model) && !s.optional)
         warnings.set(s.key, `${r.name} has no ${pick[r.port] ?? "node"} yet`);
+      else {
+        const check = writeChecks.get(s.key);
+        if (check) warnings.set(s.key, check.effect === "deny" ? "a rule never lets this tool run" : "changes things outside: every run waits for a person");
+      }
     } else if (s.kind === "workspace" && !s.taskType)
       warnings.set(s.key, "choose what to run");
     else if (

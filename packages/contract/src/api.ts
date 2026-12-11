@@ -27,11 +27,20 @@ export interface ModuleDto {
 export interface ConfigFieldDto {
   key: string;
   label: string;
-  type: "string" | "url" | "secret" | "number";
+  /** choices: tick any of `options`; sent and stored as the ticked values, comma-separated. */
+  type: "string" | "url" | "secret" | "number" | "choices";
   required: boolean;
   placeholder?: string;
   help?: string;
   default?: string | number;
+  options?: ConfigChoiceDto[];
+}
+
+/** One option of a choices field, such as a tool an agent may use. */
+export interface ConfigChoiceDto {
+  value: string;
+  label: string;
+  help?: string;
 }
 
 export type ConnectionStatus =
@@ -1052,6 +1061,32 @@ export interface ExecutionMapDto {
   }[];
   /** A workspace started sub-tasks in another, or in itself. */
   handoffs: { fromWorkspaceId: string; toWorkspaceId: string; tasks: number }[];
+}
+
+/** One line of the map: a workspace and a connection it called, or work handed from one workspace to another. */
+export type MapLine =
+  | { kind: "call"; workspaceId: string; connectionId: string }
+  | { kind: "handoff"; fromWorkspaceId: string; toWorkspaceId: string };
+
+/** The tasks behind one line of the map, latest first. */
+export interface MapLineTasksDto {
+  days: number;
+  /** All the tasks behind the line in the period; `tasks` holds the latest 50. */
+  total: number;
+  tasks: {
+    id: string;
+    workspaceId: string;
+    title: string;
+    status: RunStatus;
+    createdAt: string;
+    /** Calls this task made on the line, and how many failed (call lines only). */
+    calls: number | null;
+    failures: number | null;
+    /** What the task's calls on the line cost, or the sub-task's whole cost on a handoff line. */
+    costUsd: number;
+    /** The task that started this one, when it is a sub-task. */
+    startedBy: { id: string; workspaceId: string; title: string } | null;
+  }[];
 }
 
 // ------------------------------------------------------------- local models

@@ -1,10 +1,11 @@
-import type { ExecutionMapDto, SpanSystem } from "@conclave/contract";
+import type { ExecutionMapDto, MapLine, SpanSystem } from "@conclave/contract";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { api } from "../../lib/api";
-import { money, plural } from "../../lib/format";
-import { Loader, Card, Empty, ErrorNote, SectionTitle } from "../../ui";
+import { ago, money, plural } from "../../lib/format";
+import { Button, Loader, Card, Empty, ErrorNote, SectionTitle, StatusPill } from "../../ui";
+import { CloseButton, Drawer } from "../../ui/overlay";
 
 /** The same colour per kind of system as the trace, in the same fixed order. */
 const SYSTEM: Partial<Record<SpanSystem, { label: string; color: string }>> = {
@@ -27,7 +28,7 @@ const RIGHT = W - 250;
  * on the right. A line is as thick as the number of calls. Dashed arcs are
  * work one workspace handed to another.
  */
-function Graph({ map }: { map: ExecutionMapDto }) {
+function Graph({ map, onOpen }: { map: ExecutionMapDto; onOpen: (line: MapLine) => void }) {
   const [focus, setFocus] = useState<string | null>(null);
   const wsY = new Map(map.workspaces.map((w, i) => [w.id, TOP + i * ROW + 18]));
   const connY = new Map(
@@ -41,6 +42,22 @@ function Graph({ map }: { map: ExecutionMapDto }) {
   const cut = (s: string, n: number) =>
     s.length > n ? `${s.slice(0, n - 1)}…` : s;
   const summary = `${plural(map.workspaces.length, "workspace")} made ${map.calls.reduce((n, c) => n + c.calls, 0)} calls to ${plural(map.connections.length, "connection")}. The table below has every number.`;
+  const wsName = new Map(map.workspaces.map((w) => [w.id, w.name]));
+  const connName = new Map(map.connections.map((c) => [c.id, c.name]));
+  // A line opens the tasks behind it, from the pointer or the keyboard.
+  const opener = (line: MapLine, label: string) => ({
+    role: "button",
+    tabIndex: 0,
+    "aria-label": label,
+    className: "map-line cursor-pointer",
+    onClick: () => onOpen(line),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onOpen(line);
+      }
+    },
+  });
 
   return (
     <svg
@@ -83,6 +100,21 @@ function Graph({ map }: { map: ExecutionMapDto }) {
                 strokeDasharray="4 3"
               />
               <circle cx={16 + bulge} cy={y2} r="3" fill="var(--line-dashed)" />
+              <path
+                d={`M 22 ${y1} C ${22 - bulge} ${y1}, ${22 - bulge} ${y2}, 22 ${y2}`}
+                transform={`translate(${bulge - 6} 0)`}
+                fill="none"
+                stroke="transparent"
+                strokeWidth="14"
+                pointerEvents="stroke"
+                onMouseEnter={() => setFocus(h.fromWorkspaceId)}
+                {...opener(
+                  { kind: "handoff", fromWorkspaceId: h.fromWorkspaceId, toWorkspaceId: h.toWorkspaceId },
+                  `Show the ${plural(h.tasks, "sub-task")} ${wsName.get(h.fromWorkspaceId) ?? "a workspace"} handed to ${wsName.get(h.toWorkspaceId) ?? "another workspace"}`,
+                )}
+              >
+                <title>{`${plural(h.tasks, "sub-task")} handed on. Click to see them`}</title>
+              </path>
             </g>
           );
         })}
@@ -92,10 +124,11 @@ function Graph({ map }: { map: ExecutionMapDto }) {
         const y2 = connY.get(c.connectionId);
         if (y1 === undefined || y2 === undefined) return null;
         const mid = (LEFT + RIGHT) / 2;
+        const d = `M ${LEFT + 12} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${RIGHT - 12} ${y2}`;
         return (
+          <g key={`${c.workspaceId}-${c.connectionId}`}>
           <path
-            key={`${c.workspaceId}-${c.connectionId}`}
-            d={`M ${LEFT + 12} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${RIGHT - 12} ${y2}`}
+            d={d}
             fill="none"
             stroke={
               c.failures
@@ -106,8 +139,23 @@ function Graph({ map }: { map: ExecutionMapDto }) {
             strokeLinecap="round"
             opacity={lit([c.workspaceId, c.connectionId]) ? 0.6 : 0.08}
           >
-            <title>{`${plural(c.calls, "call")}${c.failures ? `, ${c.failures} failed` : ""}, ${money(c.costUsd)}`}</title>
           </path>
+          {/* A wider, invisible copy takes the clicks, so thin lines are easy to hit. */}
+          <path
+            d={d}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={Math.max(14, 1.5 + (c.calls / most) * 9)}
+            pointerEvents="stroke"
+            onMouseEnter={() => setFocus(c.connectionId)}
+            {...opener(
+              { kind: "call", workspaceId: c.workspaceId, connectionId: c.connectionId },
+              `Show the tasks behind ${plural(c.calls, "call")} from ${wsName.get(c.workspaceId) ?? "a workspace"} to ${connName.get(c.connectionId) ?? "a connection"}`,
+            )}
+          >
+            <title>{`${plural(c.calls, "call")}${c.failures ? `, ${c.failures} failed` : ""}, ${money(c.costUsd)}. Click to see the tasks`}</title>
+          </path>
+          </g>
         );
       })}
 
@@ -206,7 +254,101 @@ function Graph({ map }: { map: ExecutionMapDto }) {
   );
 }
 
+/** Who a line joins, in words. */
+function lineTitle(map: ExecutionMapDto, line: MapLine): string {
+  const ws = (id: string) => map.workspaces.find((w) => w.id === id)?.name ?? "A workspace";
+  if (line.kind === "call") return `${ws(line.workspaceId)} → ${map.connections.find((c) => c.id === line.connectionId)?.name ?? "a connection"}`;
+  return line.fromWorkspaceId === line.toWorkspaceId ? `${ws(line.fromWorkspaceId)} → itself` : `${ws(line.fromWorkspaceId)} → ${ws(line.toWorkspaceId)}`;
+}
+
+/** The tasks behind one line, latest first, each opening its trace. */
+function LineTasks({ map, line, days, onClose }: { map: ExecutionMapDto; line: MapLine; days: number; onClose: () => void }) {
+  const query = useQuery({
+    queryKey: ["map-line", days, line],
+    queryFn: () => api.mapLineTasks(line, days),
+  });
+  const numbers =
+    line.kind === "call"
+      ? map.calls.find((c) => c.workspaceId === line.workspaceId && c.connectionId === line.connectionId)
+      : null;
+  const handoff =
+    line.kind === "handoff"
+      ? map.handoffs.find((h) => h.fromWorkspaceId === line.fromWorkspaceId && h.toWorkspaceId === line.toWorkspaceId)
+      : null;
+  const data = query.data;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-start gap-3 border-b border-line px-6 py-5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <h2 className="m-0 text-[15px] font-medium text-ink">{lineTitle(map, line)}</h2>
+        <p className="m-0 font-mono text-xs text-muted tabular-nums">
+          {numbers
+            ? `${plural(numbers.calls, "call")} · ${numbers.failures} failed · ${money(numbers.costUsd)} · last ${days} days`
+            : handoff
+              ? `${plural(handoff.tasks, "sub-task")} · last ${days} days`
+              : `Last ${days} days`}
+        </p>
+        </div>
+        <CloseButton onClick={onClose} />
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        {query.isLoading ? (
+          <p className="m-0 flex items-center gap-2 px-3 py-2 text-[13px] text-muted">
+            <Loader size={14} />
+            Loading the tasks…
+          </p>
+        ) : null}
+        <ErrorNote error={query.error} />
+        {data && !data.tasks.length ? (
+          <p className="m-0 px-3 py-2 text-[13px] text-muted">No task you can see is behind this line any more</p>
+        ) : null}
+        {data?.tasks.length ? (
+          <ul className="m-0 flex list-none flex-col p-0" aria-label="Tasks behind this line">
+            {data.tasks.map((t) => (
+              <li key={t.id} className="flex items-start gap-3 rounded-[8px] px-3 py-2.5 transition-colors hover:bg-raised">
+                <span className="mt-0.5">
+                  <StatusPill status={t.status} iconOnly />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <Link
+                    to={`/workspaces/${t.workspaceId}/tasks/${t.id}/trace`}
+                    className="truncate text-[13px] text-ink no-underline hover:underline"
+                    title={t.title}
+                  >
+                    {t.title}
+                  </Link>
+                  <span className="flex flex-wrap items-center gap-x-1.5 font-mono text-xs text-muted tabular-nums">
+                    {t.calls !== null ? <span>{plural(t.calls, "call")} ·</span> : null}
+                    {t.failures ? <span className="text-bad">{t.failures} failed ·</span> : null}
+                    <span>{money(t.costUsd)} ·</span>
+                    <span title={new Date(t.createdAt).toLocaleString()}>{ago(t.createdAt)}</span>
+                  </span>
+                  {t.startedBy ? (
+                    <span className="truncate text-xs text-muted">
+                      Started by{" "}
+                      <Link to={`/workspaces/${t.startedBy.workspaceId}/tasks/${t.startedBy.id}`} className="text-ink-2">
+                        {t.startedBy.title}
+                      </Link>
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {data && data.total > data.tasks.length ? (
+          <p className="m-0 px-3 py-2 text-xs text-muted">
+            The latest <span className="font-mono tabular-nums">{data.tasks.length}</span> of{" "}
+            <span className="font-mono tabular-nums">{data.total}</span>. The rest are in the workspace's tasks
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function ExecutionMap({ days }: { days: number }) {
+  const [open, setOpen] = useState<MapLine | null>(null);
   const query = useQuery({
     queryKey: ["map", days],
     queryFn: () => api.executionMap(days),
@@ -274,11 +416,12 @@ export function ExecutionMap({ days }: { days: number }) {
         </div>
         {/* The drawing needs room; narrow screens get the table, which says the same. */}
         <div className="hidden sm:block">
-          <Graph map={map} />
+          <Graph map={map} onOpen={setOpen} />
         </div>
         <p className="m-0 text-xs text-muted">
           Built from the steps that ran, not from how workspaces are set up. A
-          thicker line is more calls. Point at a box to see only its lines.
+          thicker line is more calls. Point at a box to see only its lines, and
+          click a line to see the tasks behind it.
         </p>
       </Card>
 
@@ -297,7 +440,10 @@ export function ExecutionMap({ days }: { days: number }) {
                 <th className="px-2 py-3 font-semibold">Called</th>
                 <th className="px-2 py-3 text-right font-semibold">Calls</th>
                 <th className="px-2 py-3 text-right font-semibold">Failed</th>
-                <th className="px-4 py-3 text-right font-semibold">Cost</th>
+                <th className="px-2 py-3 text-right font-semibold">Cost</th>
+                <th className="px-4 py-3">
+                  <span className="sr-only">Tasks</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -336,8 +482,13 @@ export function ExecutionMap({ days }: { days: number }) {
                     >
                       {c.failures}
                     </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">
+                    <td className="px-2 py-2.5 text-right tabular-nums">
                       {money(c.costUsd)}
+                    </td>
+                    <td className="px-4 py-1.5 text-right">
+                      <Button size="sm" variant="ghost" onClick={() => setOpen({ kind: "call", workspaceId: c.workspaceId, connectionId: c.connectionId })}>
+                        Tasks
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -359,13 +510,21 @@ export function ExecutionMap({ days }: { days: number }) {
                     {plural(h.tasks, "sub-task")}
                   </td>
                   <td className="px-2 py-2.5" />
-                  <td className="px-4 py-2.5" />
+                  <td className="px-2 py-2.5" />
+                  <td className="px-4 py-1.5 text-right">
+                    <Button size="sm" variant="ghost" onClick={() => setOpen({ kind: "handoff", fromWorkspaceId: h.fromWorkspaceId, toWorkspaceId: h.toWorkspaceId })}>
+                      Tasks
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </section>
+      <Drawer open={!!open} onClose={() => setOpen(null)} label={open ? `Tasks behind ${lineTitle(map, open)}` : "Tasks"}>
+        {open ? <LineTasks map={map} line={open} days={days} onClose={() => setOpen(null)} /> : null}
+      </Drawer>
     </div>
   );
 }

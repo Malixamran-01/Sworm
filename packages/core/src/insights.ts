@@ -4,6 +4,8 @@ import {
   type AuditEntryDto,
   type AuditPageDto,
   type ExecutionMapDto,
+  type MapLine,
+  type MapLineTasksDto,
   type CostSource,
   type NodeHealthDto,
   type RunStatus,
@@ -390,6 +392,57 @@ export class Insights {
       connections: [...connections.values()].sort((a, b) => b.calls - a.calls),
       calls: calls.map((c) => ({ workspaceId: c.workspace_id, connectionId: c.connection_id, calls: num(c.calls), failures: num(c.failures), costUsd: num(c.cost) })),
       handoffs: handoffs.map((h) => ({ fromWorkspaceId: h.from_ws, toWorkspaceId: h.to_ws, tasks: num(h.tasks) })),
+    };
+  }
+
+  /**
+   * The tasks behind one line of the map, latest first: for a call line, the
+   * tasks in the workspace whose steps called the connection, with their calls,
+   * failures and cost on it; for a handoff line, the sub-tasks one workspace
+   * started in the other. Private workspaces count only for their owner, as on
+   * the map.
+   */
+  async mapTasks(actor: Actor, line: MapLine, days = 30): Promise<MapLineTasksDto> {
+    if (!USAGE_DAYS.includes(days)) throw invalid([`Choose ${USAGE_DAYS.join(", ")} days.`]);
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    type Row = { id: string; workspace_id: string; title: string; status: RunStatus; created_at: Date; calls: string | null; failures: string | null; cost: string; parent_id: string | null; parent_ws: string | null; parent_title: string | null; total: string };
+    const parent = `left join runs p on p.id = r.parent_run_id left join workspaces pw on pw.id = p.workspace_id and (not pw.private or pw.created_by = $3)`;
+    const parentCols = `case when pw.id is null then null else p.id end as parent_id, pw.id as parent_ws, case when pw.id is null then null else p.title end as parent_title`;
+    const rows =
+      line.kind === "call"
+        ? await this.db.query<Row>(
+            `select r.id, r.workspace_id, r.title, r.status, r.created_at, count(*) as calls,
+                    sum(case when s.status = 'failed' then 1 else 0 end) as failures, coalesce(sum(s.cost_usd), 0) as cost,
+                    ${parentCols}, count(*) over () as total
+               from run_steps s join runs r on r.id = s.run_id join workspaces w on w.id = r.workspace_id ${parent}
+              where r.org_id = $1 and s.created_at >= $2 and (not w.private or w.created_by = $3) and r.workspace_id = $4 and s.connection_id = $5
+                and s.kind in ('role', 'classify', 'tool', 'lookup', 'agent', 'automation') and s.status in ('succeeded', 'failed', 'superseded', 'cancelled', 'waiting', 'running')
+              group by r.id, r.workspace_id, r.title, r.status, r.created_at, p.id, pw.id, p.title
+              order by max(s.created_at) desc limit 50`,
+            [actor.orgId, since, actor.userId, line.workspaceId, line.connectionId],
+          )
+        : await this.db.query<Row>(
+            `select r.id, r.workspace_id, r.title, r.status, r.created_at, null as calls, null as failures, r.cost_usd as cost,
+                    ${parentCols}, count(*) over () as total
+               from runs r join workspaces w on w.id = r.workspace_id ${parent}
+              where r.org_id = $1 and r.created_at >= $2 and (not w.private or w.created_by = $3) and r.workspace_id = $5 and p.workspace_id = $4 and pw.id is not null
+              order by r.created_at desc limit 50`,
+            [actor.orgId, since, actor.userId, line.fromWorkspaceId, line.toWorkspaceId],
+          );
+    return {
+      days,
+      total: num(rows[0]?.total ?? 0),
+      tasks: rows.map((r) => ({
+        id: r.id,
+        workspaceId: r.workspace_id,
+        title: r.title,
+        status: r.status,
+        createdAt: iso(r.created_at)!,
+        calls: r.calls === null ? null : num(r.calls),
+        failures: r.failures === null ? null : num(r.failures),
+        costUsd: num(r.cost),
+        startedBy: r.parent_id && r.parent_ws ? { id: r.parent_id, workspaceId: r.parent_ws, title: r.parent_title ?? "A task" } : null,
+      })),
     };
   }
 

@@ -20,6 +20,9 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../../../../lib/api";
+import { useWorkspaceCan } from "../../../../lib/auth";
+import { ClockIcon } from "../../../../ui/icons";
+import { useWriteToolChecks } from "./writeTools";
 import { Button, cx, ErrorNote, Field, Fold, Input, Segmented, Select, Textarea, Tile } from "../../../../ui";
 import { NodePicker, type NodeValue } from "../../../connections/NodePicker";
 import { CONNECTOR_LOOK, KIND_LOOK, loopLabel, needFrom, newLoop, resultKey, titleOf, type Draft } from "./graph";
@@ -675,6 +678,49 @@ function LookupFields({ draft, step, ws, onChange }: { draft: Draft; step: Extra
   );
 }
 
+/** A write tool with nothing that lets it run on its own: say what will happen, and offer the fix. */
+function WriteToolNote({ draft, stepKey, connectionId, ws }: { draft: Draft; stepKey: string; connectionId: string | null; ws: WorkspaceDetailDto }) {
+  const qc = useQueryClient();
+  const canEdit = useWorkspaceCan(ws, "workspace:edit");
+  const check = useWriteToolChecks(ws, draft).get(stepKey);
+  const allow = useMutation({
+    mutationFn: () => api.setWorkspacePolicy(ws.id, { connectionId: connectionId!, tool: check!.tool, effect: "allow" }),
+    onSuccess: (data) => qc.setQueryData(["policies", ws.id], data),
+  });
+  if (!check || !connectionId) return null;
+  if (check.effect === "deny") {
+    return (
+      <div role="alert" className="flex flex-col gap-1 rounded-[10px] border border-bad/30 bg-bad-soft p-3 text-[13px]">
+        <span className="text-bad">
+          A rule never lets tasks use {check.tool} on {check.connectionName}, so this step fails every time
+        </span>
+        <span className="text-xs text-ink-2">Change it in Settings, under What this workspace may use, or pick another tool</span>
+      </div>
+    );
+  }
+  return (
+    <div role="note" className="flex flex-col gap-2 rounded-[10px] border border-line bg-sunken p-3 text-[13px]">
+      <span className="flex items-start gap-2 text-ink">
+        <span className="mt-0.5 text-warn-ink">
+          <ClockIcon />
+        </span>
+        <span>
+          {check.tool} can change things outside Conclave, so every run of this step waits for a person to approve it. Add an Approval step before it,
+          {canEdit ? " or allow the tool in this workspace" : " or ask a workspace admin to allow the tool"}
+        </span>
+      </span>
+      {canEdit ? (
+        <div className="flex flex-wrap items-center gap-2 pl-6">
+          <Button size="sm" disabled={allow.isPending} onClick={() => allow.mutate()}>
+            Allow this tool here
+          </Button>
+          <ErrorNote error={allow.error} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ToolFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract<Step, { kind: "tool" }>; ws: WorkspaceDetailDto; onChange: (s: Step) => void }) {
   const role = ws.roles.find((r) => r.key === step.role);
   const args = Object.entries(step.args);
@@ -690,6 +736,7 @@ function ToolFields({ draft, step, ws, onChange }: { draft: Draft; step: Extract
     <>
       <RolePicker ws={ws} port="tool@1" value={step.role} onChange={(role) => onChange({ ...step, role })} />
       {role ? <RoleSetup key={`${role.key}:${role.connectionId}:${role.model}`} ws={ws} role={role} /> : null}
+      <WriteToolNote draft={draft} stepKey={step.key} connectionId={role?.connectionId ?? null} ws={ws} />
       <section className="flex flex-col gap-2" aria-label="Tool arguments">
         <span className="text-[13px] font-medium">Arguments</span>
         {fit && fit.missing.length ? (

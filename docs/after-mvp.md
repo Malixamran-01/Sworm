@@ -20,8 +20,8 @@ not as a new file.
 - The rest of the Local Bridge's protections, with a desktop app: keys in the system keychain, sandboxed targets,
   local prompts, rate limits.
 - Running local-model inference in a separate process.
-- Fuzzier loop guards (near-identical inputs) and chains of triggers.
 - Hermes and OpenClaw modules.
+- **A2A beyond the demo agent.** Proven against `demo/a2a-agent` on the official SDKs (December 2026), streamed and polled. Left: one third-party public agent per version, push notifications, files in and out (`Part.url` / `raw`), and A2A's auth schemes beyond a bearer key.
 - **The rest of event triggers.** The core is built (December 2026); what is left is listed below.
 - **Files from agents on the Local Bridge.** Planned in detail below.
 - **More channels**, each one module on the channel port. Listed below.

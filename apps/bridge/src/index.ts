@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { NodeCallError } from "@conclave/contract";
 import {
+  BRIDGE_FEATURES,
+  BRIDGE_INSTANCE,
   BRIDGE_METHODS,
   bridgeCallMessage,
   encodeError,
@@ -203,13 +205,26 @@ export async function runBridge(opts: BridgeOptions & { signal?: AbortSignal; on
   const fetcher = opts.fetch ?? fetch;
   const privateKey = createPrivateKey(device.privateKey);
   const serverKey = createPublicKey({ key: Buffer.from(device.serverKey, "base64"), format: "der", type: "spki" });
-  const clients = new Map<string, { def: string; client: CmpClient }>();
+  // One process per target and connection: each connection's settings stay its own.
+  const clients = new Map<string, { def: string; client: CmpClient; usedAt: number; busy: number }>();
+  const IDLE_MS = 30 * 60_000;
+  const reaper = setInterval(() => {
+    for (const [key, c] of clients) {
+      if (c.busy === 0 && Date.now() - c.usedAt > IDLE_MS) {
+        clients.delete(key);
+        void c.client.close();
+      }
+    }
+  }, 60_000);
+  reaper.unref?.();
+  opts.signal?.addEventListener("abort", () => clearInterval(reaper), { once: true });
   const auditFile = join(bridgeHome(opts.home), "activity.log");
 
-  const clientFor = (target: Target): CmpClient => {
+  const clientFor = (target: Target, instance?: string) => {
     const def = JSON.stringify(target);
-    const existing = clients.get(target.name);
-    if (existing && existing.def === def) return existing.client;
+    const key = instance ? `${target.name}#${instance}` : target.name;
+    const existing = clients.get(key);
+    if (existing && existing.def === def) return existing;
     void existing?.client.close();
     const client =
       target.kind === "stdio"
@@ -219,8 +234,9 @@ export async function runBridge(opts: BridgeOptions & { signal?: AbortSignal; on
             log: { info: (m) => log(`[${target.name}] ${m}`), warn: (m) => log(`[${target.name}] ${m}`) },
           })
         : httpClient(target.url, target.secretEnv ? (process.env[target.secretEnv] ?? "") : "", fetcher);
-    clients.set(target.name, { def, client });
-    return client;
+    const entry = { def, client, usedAt: Date.now(), busy: 0 };
+    clients.set(key, entry);
+    return entry;
   };
   const infos = (): BridgeTargetInfo[] => loadTargets(opts.home).map((t) => ({ name: t.name, kind: t.kind }));
 
@@ -238,7 +254,7 @@ export async function runBridge(opts: BridgeOptions & { signal?: AbortSignal; on
         const refuse = (code: "refused" | "not_found", message: string) => send({ type: "error", id: msg.id, error: encodeError(new NodeCallError(code, message, false)) });
         let signed = false;
         try {
-          signed = verify(null, Buffer.from(bridgeCallMessage(msg.id, device.deviceId, msg.target, msg.method, msg.ts, msg.params)), serverKey, Buffer.from(msg.sig, "base64"));
+          signed = verify(null, Buffer.from(bridgeCallMessage(msg.id, device.deviceId, msg.target, msg.method, msg.ts, msg.params, msg.instance)), serverKey, Buffer.from(msg.sig, "base64"));
         } catch {
           signed = false;
         }
@@ -246,14 +262,24 @@ export async function runBridge(opts: BridgeOptions & { signal?: AbortSignal; on
         if (!/^\d+$/.test(msg.ts) || Math.abs(Date.now() / 1000 - Number(msg.ts)) > 300 || seen.has(msg.id)) return refuse("refused", "The call is stale or was already made.");
         seen.add(msg.id);
         if (!BRIDGE_METHODS.has(msg.method)) return refuse("refused", `The bridge does not pass on ${msg.method}.`);
+        if (msg.instance !== undefined && !BRIDGE_INSTANCE.test(msg.instance)) return refuse("refused", "The call names its connection in a way this bridge does not accept.");
         // Read from disk on every call: targets added or removed here apply at once.
         const target = loadTargets(opts.home).find((t) => t.name === msg.target);
         if (!target) return refuse("not_found", `This computer has no target called "${msg.target}". Add it there with: conclave-bridge target add`);
         const controller = new AbortController();
         inflight.set(msg.id, controller);
         try {
-          appendFileSync(auditFile, `${new Date().toISOString()} ${target.name} ${msg.method}\n`);
-          const result = await clientFor(target).request(msg.method, JSON.parse(msg.params), controller.signal);
+          appendFileSync(auditFile, `${new Date().toISOString()} ${target.name}${msg.instance ? ` (connection ${msg.instance.slice(0, 8)})` : ""} ${msg.method}\n`);
+          const worker = clientFor(target, msg.instance);
+          worker.busy += 1;
+          worker.usedAt = Date.now();
+          let result: unknown;
+          try {
+            result = await worker.client.request(msg.method, JSON.parse(msg.params), controller.signal);
+          } finally {
+            worker.busy -= 1;
+            worker.usedAt = Date.now();
+          }
           send({ type: "result", id: msg.id, result: result ?? null });
         } catch (err) {
           send({ type: "error", id: msg.id, error: encodeError(err) });
@@ -270,7 +296,7 @@ export async function runBridge(opts: BridgeOptions & { signal?: AbortSignal; on
           return;
         }
         if (msg.type === "challenge") {
-          send({ type: "hello", deviceId: device.deviceId, sig: signWith(privateKey, `hello:${device.deviceId}:${msg.nonce}`), targets: infos() });
+          send({ type: "hello", deviceId: device.deviceId, sig: signWith(privateKey, `hello:${device.deviceId}:${msg.nonce}`), targets: infos(), features: [...BRIDGE_FEATURES] });
         } else if (msg.type === "ready") {
           log(`Connected to ${device.server} as ${msg.device.name}. Targets: ${infos().map((t) => t.name).join(", ") || "none yet"}.`);
           opts.onReady?.();

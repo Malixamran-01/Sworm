@@ -3,7 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { NodeCallError } from "@conclave/contract";
 import type { Conclave, Devices } from "@conclave/core";
+import { AGENT_TOOLS } from "@conclave/module-cli-agent";
 import {
+  BRIDGE_INSTANCE,
   bridgeCallMessage,
   cmpInstance,
   decodeError,
@@ -30,6 +32,10 @@ interface Socket {
 }
 
 interface Link {
+  /** New for every connection the device makes, so a restarted bridge can be told apart from the one before. */
+  generation: number;
+  /** The bridge keeps one process of a target per connection, so calls name theirs. */
+  instances: boolean;
   socket: Socket;
   orgId: string;
   name: string;
@@ -50,6 +56,7 @@ export class BridgeHub {
   private devices: Devices | null = null;
   private readonly links = new Map<string, Link>();
   private nextId = 1;
+  private nextGeneration = 1;
 
   attach(devices: Devices): void {
     this.devices = devices;
@@ -70,8 +77,14 @@ export class BridgeHub {
     this.links.delete(deviceId);
   }
 
+  /** Which connection of the device is live now; null when it is offline or unknown. */
+  async generation(orgId: string, deviceRef: string): Promise<number | null> {
+    const device = await this.need().resolve(orgId, deviceRef);
+    return device ? (this.links.get(device.id)?.generation ?? null) : null;
+  }
+
   /** Send one CMP call to a target on a device of the organisation. */
-  async request(orgId: string, deviceRef: string, target: string, method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+  async request(orgId: string, deviceRef: string, target: string, method: string, params: unknown, signal?: AbortSignal, instance?: string): Promise<unknown> {
     const devices = this.need();
     const device = await devices.resolve(orgId, deviceRef);
     if (!device) throw new NodeCallError("not_found", `No paired device called "${deviceRef}" in this organisation. Pair it in Settings > Devices.`, false);
@@ -80,7 +93,9 @@ export class BridgeHub {
     const id = this.nextId++;
     const ts = String(Math.floor(Date.now() / 1000));
     const body = JSON.stringify(params ?? null);
-    const sig = devices.sign(bridgeCallMessage(id, device.id, target, method, ts, body));
+    // Older bridges have one process per target and would not check a signature that covers the connection.
+    const named = link.instances && instance !== undefined && BRIDGE_INSTANCE.test(instance) ? instance : undefined;
+    const sig = devices.sign(bridgeCallMessage(id, device.id, target, method, ts, body, named));
     return new Promise((resolve, reject) => {
       let timer: NodeJS.Timeout;
       const cleanup = () => {
@@ -104,7 +119,7 @@ export class BridgeHub {
         resolve: (v) => (cleanup(), resolve(v)),
         reject: (e) => (cleanup(), reject(e)),
       });
-      send(link.socket, { type: "call", id, target, method, params: body, ts, sig });
+      send(link.socket, { type: "call", id, target, method, params: body, ts, sig, ...(named ? { instance: named } : {}) });
     });
   }
 
@@ -209,7 +224,7 @@ export class BridgeHub {
             clearTimeout(hello);
             const existing = this.links.get(device.id);
             if (existing) existing.socket.close(4409, "Replaced by a newer connection.");
-            link = { socket, orgId: device.orgId, name: device.name, targets: targetsSchema.parse(msg.targets), pending: new Map() };
+            link = { generation: this.nextGeneration++, instances: Array.isArray(msg.features) && msg.features.includes("instances"), socket, orgId: device.orgId, name: device.name, targets: targetsSchema.parse(msg.targets), pending: new Map() };
             deviceId = device.id;
             this.links.set(device.id, link);
             send(socket, { type: "ready", device: { id: device.id, name: device.name } });
@@ -233,6 +248,33 @@ export class BridgeHub {
       });
     });
   }
+}
+
+/**
+ * The settings of a bridge connection reach its target only in initialize. A
+ * restarted bridge starts the target afresh, with none, so after the device
+ * reconnects the last initialize is sent again before anything else.
+ */
+export function reinitOnReconnect(
+  request: CmpClient["request"],
+  linkOf: () => Promise<number | null>,
+): CmpClient["request"] {
+  let init: unknown;
+  let sentOn: number | null = null;
+  return async (method, params, signal) => {
+    const link = await linkOf();
+    if (method === "initialize") {
+      const answer = await request(method, params, signal);
+      init = params;
+      sentOn = link;
+      return answer;
+    }
+    if (init !== undefined && link !== null && link !== sentOn) {
+      await request("initialize", init, signal);
+      sentOn = link;
+    }
+    return request(method, params, signal);
+  };
 }
 
 function send(socket: Socket, msg: BridgeServerMessage): void {
@@ -261,6 +303,13 @@ export function bridgeDock(hub: BridgeHub): ConclaveModule {
         { key: "plan", label: "Your own plan", type: "string", help: "yes: the target is a tool signed in to your own plan (conclave-bridge plan add). Only tasks you start use it." },
         { key: "model", label: "Model", type: "string", help: "Optional. Passed to the target, such as a model for a coding tool." },
         { key: "mode", label: "What it may do", type: "string", help: "Optional. Passed to the target, such as a permission mode or sandbox for a coding tool." },
+        {
+          key: "allowedTools",
+          label: "Allowed tools",
+          type: "choices",
+          options: AGENT_TOOLS,
+          help: "For Claude Code on your plan: what it may use without asking. Anything not ticked is refused.",
+        },
         { key: "timeoutMinutes", label: "Most minutes per run", type: "number" },
       ],
       permissions: { egress: [], secrets: [] },
@@ -272,12 +321,16 @@ export function bridgeDock(hub: BridgeHub): ConclaveModule {
       const orgId = ctx.connection?.orgId;
       if (!orgId) throw new NodeCallError("internal", "A bridge connection needs its organisation.", false);
       const client: CmpClient = {
-        request: (method, params, signal) => hub.request(orgId, device, target, method, params, signal),
+        request: reinitOnReconnect(
+          // Each connection names itself, so two connections to one target never share a process or its settings.
+          (method, params, signal) => hub.request(orgId, device, target, method, params, signal, ctx.connection?.id),
+          () => hub.generation(orgId, device),
+        ),
         close: async () => {},
       };
       // Settings meant for the module on that computer travel with the first message; where it runs is ours.
       const passed: Record<string, unknown> = {};
-      for (const k of ["model", "mode", "timeoutMinutes"]) if (ctx.config[k] !== undefined && ctx.config[k] !== "") passed[k] = ctx.config[k];
+      for (const k of ["model", "mode", "allowedTools", "timeoutMinutes"]) if (ctx.config[k] !== undefined && ctx.config[k] !== "") passed[k] = ctx.config[k];
       return cmpInstance(client, { config: passed });
     },
   });

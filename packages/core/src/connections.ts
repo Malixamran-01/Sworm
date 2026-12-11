@@ -139,7 +139,12 @@ export class Connections {
 
     for (const field of manifest.config) {
       const raw = values[field.key];
-      const empty = raw === undefined || raw === null || raw === "";
+      const empty = raw === undefined || raw === null || raw === "" || (Array.isArray(raw) && raw.length === 0);
+      // Unticking every choice is a value of its own, so it clears the setting instead of keeping the old one.
+      if (field.type === "choices" && empty && raw !== undefined && raw !== null) {
+        config[field.key] = "";
+        continue;
+      }
       if (empty) {
         if (field.required && !partial) errors.push(`${field.label} is required.`);
         else if (!partial && field.default !== undefined && field.type !== "secret") config[field.key] = field.default;
@@ -157,6 +162,12 @@ export class Connections {
         } catch {
           errors.push(`${field.label} must be an http or https URL.`);
         }
+      } else if (field.type === "choices") {
+        const picked = [...new Set((Array.isArray(raw) ? raw.map(String) : String(raw).split(",")).map((v) => v.trim()).filter(Boolean))];
+        const known = new Set((field.options ?? []).map((o) => o.value));
+        const unknown = picked.filter((v) => !known.has(v));
+        if (unknown.length) errors.push(`${field.label} has no option ${unknown.map((v) => `"${v}"`).join(", ")}.`);
+        else config[field.key] = picked.join(",");
       } else if (field.type === "secret") {
         secrets[field.key] = String(raw);
       } else {

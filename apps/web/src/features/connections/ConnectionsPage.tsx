@@ -1,4 +1,5 @@
 import type {
+  ConfigFieldDto,
   ConnectionDto,
   ConnectionTestDto,
   ModuleDto,
@@ -179,6 +180,10 @@ function ConnectionRow({
   const isOllama = c.moduleId === "conclave/ollama";
   const [modelsOpen, setModelsOpen] = useState(false);
   const [ollamaOpen, setOllamaOpen] = useState(false);
+  const [permsOpen, setPermsOpen] = useState(false);
+  const choiceFields = (mod?.configFields ?? []).filter(
+    (f) => f.type === "choices",
+  );
   const startOllama = useMutation({
     mutationFn: async () => {
       await api.startOllama(String(c.config.host ?? "") || undefined);
@@ -188,6 +193,15 @@ function ConnectionRow({
   });
   // Local models and Ollama: their models, and Ollama's start button, from the menu too.
   const own: MenuItem[] = [
+    ...(choiceFields.length && canManage
+      ? [
+          {
+            label: "Tool permissions…",
+            onSelect: () => setPermsOpen(true),
+            description: "What this agent may use without asking",
+          },
+        ]
+      : []),
     ...(isLocal
       ? [
           {
@@ -455,6 +469,20 @@ function ConnectionRow({
           <OllamaModels conn={c} onClose={() => setOllamaOpen(false)} />
         </Modal>
       ) : null}
+      {permsOpen && mod ? (
+        <Modal
+          open={permsOpen}
+          onClose={() => setPermsOpen(false)}
+          label={`Tool permissions on ${c.name}`}
+          width={520}
+        >
+          <ToolPermissions
+            conn={c}
+            fields={choiceFields}
+            onClose={() => setPermsOpen(false)}
+          />
+        </Modal>
+      ) : null}
       <Modal
         open={deleting}
         onClose={() => setDeleting(false)}
@@ -542,6 +570,140 @@ function OllamaModels({
           onClick={() => save.mutate()}
         >
           {save.isPending ? "Saving" : "Save models"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** A choices field: one checkbox per option; the value is the ticked options, comma-separated. */
+function ChoicesField({
+  field,
+  value,
+  onChange,
+  disabled,
+}: {
+  field: ConfigFieldDto;
+  value: string;
+  onChange: (next: string) => void;
+  disabled?: boolean;
+}) {
+  const picked = new Set(
+    value
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean),
+  );
+  const options = field.options ?? [];
+  return (
+    <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+      <legend className="mb-1.5 p-0 text-[13px] text-ink-2">
+        {field.label}
+      </legend>
+      <div className="flex flex-col rounded-lg border border-line">
+        {options.map((o, i) => (
+          <label
+            key={o.value}
+            className={cx(
+              "flex min-h-10 cursor-pointer items-start gap-3 px-3 py-2.5 text-[13px] text-ink transition-colors hover:bg-raised",
+              i > 0 && "border-t border-line-soft",
+              disabled && "cursor-default opacity-60",
+            )}
+          >
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+              checked={picked.has(o.value)}
+              disabled={disabled}
+              onChange={(e) => {
+                const next = new Set(picked);
+                if (e.target.checked) next.add(o.value);
+                else next.delete(o.value);
+                onChange(
+                  options
+                    .map((x) => x.value)
+                    .filter((v) => next.has(v))
+                    .join(","),
+                );
+              }}
+            />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex items-baseline justify-between gap-3">
+                <span>{o.label}</span>
+                <span className="font-mono text-xs text-muted">{o.value}</span>
+              </span>
+              {o.help ? (
+                <span className="text-xs text-muted">{o.help}</span>
+              ) : null}
+            </span>
+          </label>
+        ))}
+      </div>
+      {field.help ? (
+        <p className="m-0 text-xs text-muted">{field.help}</p>
+      ) : null}
+    </fieldset>
+  );
+}
+
+/** Tick what an agent connection may use; saved on the connection, so every workspace using it gets the same. */
+function ToolPermissions({
+  conn,
+  fields,
+  onClose,
+}: {
+  conn: ConnectionDto;
+  fields: ConfigFieldDto[];
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const initial = Object.fromEntries(
+    fields.map((f) => [f.key, String(conn.config[f.key] ?? "")]),
+  );
+  const [values, setValues] = useState<Record<string, string>>(initial);
+  const changed = fields.some((f) => values[f.key] !== initial[f.key]);
+  const save = useMutation({
+    // Saving resets the status, so test at once: the row never shows a connection as untested for a settings change.
+    mutationFn: async () => {
+      await api.updateConnection(conn.id, { values });
+      return api.testConnection(conn.id);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["connections"] });
+      onClose();
+    },
+  });
+  return (
+    <div className="flex max-h-[min(720px,calc(90vh-32px))] flex-col">
+      <div className="flex items-center gap-3 border-b border-line py-4 pr-4 pl-6">
+        <h2 className="m-0 flex-1 truncate text-base font-medium">
+          Tool permissions on {conn.name}
+        </h2>
+        <CloseButton onClick={onClose} />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-6 py-5">
+        <p className="m-0 text-[13px] text-ink-2">
+          Applies to every workspace that uses this connection, from its next
+          run. Anything not ticked is refused when the agent asks for it.
+        </p>
+        {fields.map((f) => (
+          <ChoicesField
+            key={f.key}
+            field={f}
+            value={values[f.key] ?? ""}
+            onChange={(next) => setValues((v) => ({ ...v, [f.key]: next }))}
+          />
+        ))}
+        <ErrorNote error={save.error} />
+      </div>
+      <div className="flex shrink-0 justify-end gap-2 border-t border-line px-6 py-4">
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          variant="primary"
+          disabled={save.isPending || !changed}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending ? "Saving" : "Save permissions"}
         </Button>
       </div>
     </div>
@@ -805,45 +967,56 @@ function AddConnection({
                   required
                 />
               </Field>
-              {mod.configFields.map((f) => (
-                <Field
-                  key={f.key}
-                  label={`${f.label}${f.required ? "" : " (optional)"}`}
-                  help={f.help}
-                  htmlFor={`conn-${f.key}`}
-                >
-                  <Input
-                    id={`conn-${f.key}`}
-                    type={
-                      f.type === "secret"
-                        ? "password"
-                        : f.type === "number"
-                          ? "number"
-                          : f.type === "url"
-                            ? "url"
-                            : "text"
-                    }
-                    autoComplete="off"
-                    step={f.type === "number" ? "any" : undefined}
-                    placeholder={
-                      f.placeholder ??
-                      (f.default !== undefined
-                        ? String(f.default)
-                        : f.type === "secret"
-                          ? "Paste key"
-                          : "")
-                    }
-                    required={f.required}
+              {mod.configFields.map((f) =>
+                f.type === "choices" ? (
+                  <ChoicesField
+                    key={f.key}
+                    field={f}
                     value={values[f.key] ?? ""}
-                    onChange={(e) =>
-                      setValues((v) => ({ ...v, [f.key]: e.target.value }))
-                    }
-                    className={
-                      f.type === "secret" ? "font-mono text-[13px]" : ""
+                    onChange={(next) =>
+                      setValues((v) => ({ ...v, [f.key]: next }))
                     }
                   />
-                </Field>
-              ))}
+                ) : (
+                  <Field
+                    key={f.key}
+                    label={`${f.label}${f.required ? "" : " (optional)"}`}
+                    help={f.help}
+                    htmlFor={`conn-${f.key}`}
+                  >
+                    <Input
+                      id={`conn-${f.key}`}
+                      type={
+                        f.type === "secret"
+                          ? "password"
+                          : f.type === "number"
+                            ? "number"
+                            : f.type === "url"
+                              ? "url"
+                              : "text"
+                      }
+                      autoComplete="off"
+                      step={f.type === "number" ? "any" : undefined}
+                      placeholder={
+                        f.placeholder ??
+                        (f.default !== undefined
+                          ? String(f.default)
+                          : f.type === "secret"
+                            ? "Paste key"
+                            : "")
+                      }
+                      required={f.required}
+                      value={values[f.key] ?? ""}
+                      onChange={(e) =>
+                        setValues((v) => ({ ...v, [f.key]: e.target.value }))
+                      }
+                      className={
+                        f.type === "secret" ? "font-mono text-[13px]" : ""
+                      }
+                    />
+                  </Field>
+                ),
+              )}
               <Field
                 label="Monthly limit (optional)"
                 htmlFor="conn-limit"

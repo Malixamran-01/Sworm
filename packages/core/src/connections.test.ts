@@ -1,6 +1,7 @@
+import { defineModule } from "@conclave/module-sdk";
 import openaiCompatible from "@conclave/module-openai-compatible";
 import { afterEach, describe, expect, it } from "vitest";
-import { egressFetch } from "./modules";
+import { egressFetch, toModuleDto } from "./modules";
 import { harness, type Harness } from "./test-helpers";
 
 let h: Harness | undefined;
@@ -34,6 +35,28 @@ describe("Connections", () => {
     await expect(
       h.conclave.connections.create(h.actor, { moduleId: "conclave/openai-compatible", name: "Bad", values: { baseUrl: "not a url", nope: 1 } }),
     ).rejects.toThrow(/Unknown setting "nope".*Base URL must be an http or https URL/s);
+  });
+
+  it("keeps a choices field to its options, and unticking every one clears it", async () => {
+    const agent = defineModule({
+      manifest: {
+        id: "test/choosy",
+        version: "1.0.0",
+        name: "Choosy agent",
+        ports: ["agent@1"],
+        docks: ["built-in"],
+        config: [{ key: "allowedTools", label: "Allowed tools", type: "choices", options: [{ value: "WebSearch", label: "Search the web" }, { value: "Bash", label: "Run commands" }] }],
+        permissions: { egress: [], secrets: [] },
+      },
+      create: () => ({ ports: {}, health: async () => ({ status: "working", detail: "Ready." }) }),
+    });
+    h = await harness({ modules: [agent] });
+    const conn = await h.conclave.connections.create(h.actor, { moduleId: "test/choosy", name: "Choosy", values: { allowedTools: " WebSearch,Bash,WebSearch " } });
+    expect(conn.config.allowedTools).toBe("WebSearch,Bash");
+    await expect(h.conclave.connections.update(h.actor, conn.id, { values: { allowedTools: "WebSearch,rm" } })).rejects.toThrow(/Allowed tools has no option "rm"/);
+    const cleared = await h.conclave.connections.update(h.actor, conn.id, { values: { allowedTools: "" } });
+    expect(cleared.config.allowedTools).toBe("");
+    expect(toModuleDto(agent.manifest).configFields[0]).toMatchObject({ type: "choices", options: [{ value: "WebSearch" }, { value: "Bash" }] });
   });
 
   it("tests a connection and records its status (CON-003)", async () => {

@@ -169,11 +169,21 @@ describe("the map of what really ran", () => {
     expect(map.calls).toMatchObject([{ workspaceId: h.workspaceId, connectionId: h.connectionId, calls: 2, failures: 0 }]);
     expect(map.handoffs).toEqual([{ fromWorkspaceId: caller.id, toWorkspaceId: h.workspaceId, tasks: 1 }]);
     expect(map.calls[0]!.costUsd).toBeCloseTo(map.workspaces.find((w) => w.name === "Research Brief")!.costUsd, 6);
+
+    // Each line opens the tasks behind it: the sub-task made the calls, and it says who started it.
+    const behind = await h.conclave.insights.mapTasks(h.actor, { kind: "call", workspaceId: h.workspaceId, connectionId: h.connectionId }, 7);
+    expect(behind.total).toBe(1);
+    expect(behind.tasks[0]).toMatchObject({ workspaceId: h.workspaceId, calls: 2, failures: 0, startedBy: { workspaceId: caller.id, title: "Tide pools" } });
+    expect(behind.tasks[0]!.costUsd).toBeCloseTo(map.calls[0]!.costUsd, 6);
+    const handed = await h.conclave.insights.mapTasks(h.actor, { kind: "handoff", fromWorkspaceId: caller.id, toWorkspaceId: h.workspaceId }, 7);
+    expect(handed.tasks.map((t) => [t.id, t.calls])).toEqual([[behind.tasks[0]!.id, null]]);
+    expect((await h.conclave.insights.mapTasks(h.actor, { kind: "handoff", fromWorkspaceId: h.workspaceId, toWorkspaceId: caller.id }, 7)).tasks).toEqual([]);
     await expect(h.conclave.insights.map(h.actor, 5)).rejects.toThrow();
     // Someone who cannot see a personal workspace does not see it on the map either.
     await h.conclave.db.query(`update workspaces set private = true, created_by = $2 where id = $1`, [h.workspaceId, h.actor.userId]);
     const theirs = await h.conclave.insights.map({ orgId: h.actor.orgId, userId: "00000000-0000-7000-8000-000000000001" }, 7);
     expect(theirs.calls).toEqual([]);
     expect(theirs.handoffs).toEqual([]);
+    expect((await h.conclave.insights.mapTasks({ orgId: h.actor.orgId, userId: "00000000-0000-7000-8000-000000000001" }, { kind: "call", workspaceId: h.workspaceId, connectionId: h.connectionId }, 7)).tasks).toEqual([]);
   });
 });
