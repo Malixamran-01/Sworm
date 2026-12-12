@@ -82,8 +82,9 @@ export class Insights {
       [rootId, actor.orgId],
     );
     const decisions = await this.db.query<{ step_id: string; decision: string | null; note: string | null; decided_at: Date | null; name: string | null }>(
-      `select a.step_id, a.decision, a.note, a.decided_at, u.name
-         from approvals a join runs r on r.id = a.run_id left join users u on u.id = a.decided_by
+      `select a.step_id, a.decision, a.note, a.decided_at,
+              case when t.id is not null then coalesce(u.name, 'Someone') || ', with the token “' || t.name || '”' else u.name end as name
+         from approvals a join runs r on r.id = a.run_id left join users u on u.id = a.decided_by left join api_tokens t on t.id = a.decided_token_id
         where r.root_run_id = $1 and a.org_id = $2 order by a.requested_at`,
       [rootId, actor.orgId],
     );

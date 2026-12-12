@@ -25,6 +25,22 @@ async function finishedRun() {
 }
 
 describe("trace", () => {
+  it("names the access token when an agent decided an approval for a person", async () => {
+    const run = await h.conclave.orchestrator.start(h.actor, { workspaceId: h.workspaceId, taskTypeId: h.taskTypeId, brief });
+    await h.settle();
+    const [approval] = await h.conclave.db.query<{ id: string }>(`select id from approvals where run_id = $1 and decision is null`, [run.id]);
+    const tokenId = crypto.randomUUID();
+    await h.conclave.db.query(
+      `insert into api_tokens (id, org_id, user_id, name, prefix, token_hash, scopes) values ($1, $2, $3, 'Claude Code', 'cnc_test00', 'hash', '["approval:decide"]'::jsonb)`,
+      [tokenId, h.actor.orgId, h.actor.userId],
+    );
+    await h.conclave.orchestrator.decide({ ...h.actor, tokenId } as typeof h.actor, approval!.id, { decision: "approve" });
+    await h.settle();
+    const trace = await h.conclave.insights.trace(h.actor, run.id);
+    const review = trace.spans.find((s) => s.kind === "approval")!;
+    expect(review.decision?.by).toBe("Owner, with the token \u201cClaude Code\u201d");
+  });
+
   it("shows a task as one trace: steps, the node that did each, cost and the decision", async () => {
     const run = await finishedRun();
     expect(run.status).toBe("succeeded");

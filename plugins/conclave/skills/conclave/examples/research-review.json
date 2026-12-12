@@ -1,0 +1,33 @@
+{
+  "$comment": "A task type body for POST /v1/workspaces/:id/task-types. Needs roles: search (tool@1, e.g. Exa web_search_exa), researcher (agent@1, e.g. Claude Code), reviewer (model@1). Checked against the schema by a test.",
+  "key": "trend-report",
+  "name": "Trend report",
+  "description": "What is trending in a field this week, researched, reviewed and approved",
+  "inputFields": [
+    { "key": "field", "label": "Field", "type": "text" },
+    { "key": "notes", "label": "Notes", "type": "longtext", "required": false }
+  ],
+  "workflow": {
+    "version": 1,
+    "steps": [
+      { "key": "search", "kind": "tool", "role": "search", "optional": true, "args": { "query": "{{input.field}} news this week", "objective": "Recent developments in {{input.field}}" } },
+      {
+        "key": "research",
+        "kind": "agent",
+        "role": "researcher",
+        "prompt": "Write a short report on what is trending in {{input.field}} this week. Check each claim and link its source.\n\nNotes: {{input.notes}}\n\nSearch results to start from:\n{{steps.search.output}}",
+        "maxCostUsd": 2
+      },
+      {
+        "key": "review",
+        "kind": "role",
+        "role": "reviewer",
+        "output": "json",
+        "prompt": "Review this report for unsupported claims and missing sources. Answer as JSON: {\"verdict\": \"pass\" or \"revise\", \"problems\": [..]}.\n\n{{steps.research.output}}",
+        "loop": { "to": "research", "until": { "rules": [{ "field": "verdict", "op": "equals", "value": "pass" }] }, "max": 2 }
+      },
+      { "key": "approve", "kind": "approval", "title": "Publish this trend report", "show": "{{steps.research.output}}\n\nReview: {{steps.review.output}}", "revises": ["research"] }
+    ],
+    "output": "research"
+  }
+}

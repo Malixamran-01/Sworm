@@ -1,0 +1,11 @@
+{
+  "name": "conclave",
+  "owner": { "name": "Conclave" },
+  "plugins": [
+    {
+      "name": "conclave",
+      "source": "./plugins/conclave",
+      "description": "Operate Conclave from Claude Code: the Conclave skill plus an MCP server for its API"
+    }
+  ]
+}

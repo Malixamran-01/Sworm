@@ -36,6 +36,8 @@ export interface AppOptions {
   /** Required to set up an instance listening beyond localhost. */
   setupCode?: string | null;
   webDist?: string | null;
+  /** Told about every route as it is added; the skill's API reference is generated from this. */
+  onRoute?: (route: { method: string | string[]; url: string; config?: unknown }) => void;
   logger?: boolean;
   /** Modules installed from the app. Without it the feature is off. */
   uploads?: ModuleUploads;
@@ -69,6 +71,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     bodyLimit: 2 * 1024 * 1024,
     trustProxy: true,
   });
+  if (opts.onRoute) app.addHook("onRoute", (route) => opts.onRoute!({ method: route.method, url: route.url, config: route.config }));
 
   await app.register(cookie);
   await app.register(cors, { origin: [/^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/], credentials: true });

@@ -1,0 +1,33 @@
+{
+  "name": "conclave",
+  "version": "0.2.2",
+  "description": "Operate Conclave from Claude Code: build AI workflows, run tasks, answer approvals, set triggers, rules and budgets, and read costs and traces",
+  "author": { "name": "Conclave" },
+  "keywords": ["conclave", "workflows", "agents", "approvals", "mcp"],
+  "userConfig": {
+    "conclave_url": {
+      "type": "string",
+      "title": "Conclave address",
+      "description": "Where your Conclave server is, for example http://localhost:8787",
+      "default": "http://localhost:8787",
+      "required": true
+    },
+    "conclave_token": {
+      "type": "string",
+      "title": "Access token",
+      "description": "A token from Conclave under Settings > Access tokens (starts with cnc_). It limits what Claude can do there",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "mcpServers": {
+    "conclave": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/conclave-mcp.mjs"],
+      "env": {
+        "CONCLAVE_PLUGIN_URL": "${user_config.conclave_url}",
+        "CONCLAVE_PLUGIN_TOKEN": "${user_config.conclave_token}"
+      }
+    }
+  }
+}

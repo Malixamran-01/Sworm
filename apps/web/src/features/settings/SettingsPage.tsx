@@ -29,10 +29,14 @@ const ROLE_HELP: Record<RoleName, string> = {
   viewer: "Reads workspaces, tasks and results",
 };
 
-const SCOPES: { value: PermissionName; label: string }[] = [
+const SCOPES: { value: PermissionName; label: string; help?: string }[] = [
   { value: "workspace:read", label: "Read workspaces and tasks" },
   { value: "task:run", label: "Start and cancel tasks" },
-  { value: "approval:decide", label: "Answer approvals" },
+  {
+    value: "approval:decide",
+    label: "Approve tasks and answer their questions",
+    help: "An agent with this token can approve work for you, including tasks it started. The history names the token",
+  },
   { value: "workspace:edit", label: "Change workspaces" },
   { value: "connection:read", label: "Read connections" },
   { value: "connection:manage", label: "Change connections" },
@@ -587,7 +591,7 @@ function TokensSection() {
                 (s) => (
                   <label
                     key={s.value}
-                    className="flex items-center gap-2 text-[13px]"
+                    className="flex items-start gap-2 text-[13px]"
                   >
                     <input
                       type="checkbox"
@@ -599,9 +603,14 @@ function TokensSection() {
                             : cur.filter((x) => x !== s.value),
                         )
                       }
-                      className="h-[18px] w-[18px] accent-[var(--accent)]"
+                      className="mt-px h-[18px] w-[18px] shrink-0 accent-[var(--accent)]"
                     />
-                    {s.label}
+                    <span className="flex flex-col gap-0.5">
+                      <span>{s.label}</span>
+                      {s.help ? (
+                        <span className="text-xs text-muted">{s.help}</span>
+                      ) : null}
+                    </span>
                   </label>
                 ),
               )}

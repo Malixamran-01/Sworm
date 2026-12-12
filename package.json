@@ -28,7 +28,8 @@
     "lint:core-names": "node scripts/lint-core-names.mjs",
     "test:pg": "node scripts/test-pg.mjs",
     "test:a11y": "playwright test",
-    "bridge": "node apps/bridge/bin/conclave-bridge.mjs"
+    "bridge": "node apps/bridge/bin/conclave-bridge.mjs",
+    "skill:update": "node scripts/skill-update.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

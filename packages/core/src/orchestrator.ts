@@ -476,11 +476,13 @@ export class Orchestrator {
         if (input.decision === "approve" && !input.note?.trim()) throw invalid(["Write an answer for the agent."]);
       }
       runId = approval.run_id;
-      await q.query(`update approvals set decision = $2, note = $3, decided_by = $4, decided_at = now() where id = $1`, [
+      // With an access token, the token is named too: an agent decided for this person.
+      await q.query(`update approvals set decision = $2, note = $3, decided_by = $4, decided_token_id = $5, decided_at = now() where id = $1`, [
         approvalId,
         input.decision,
         input.note?.trim() || null,
         actor.userId,
+        (actor as Actor & { tokenId?: string }).tokenId ?? null,
       ]);
       const items = await q.query<{ id: string; user_id: string }>(
         `update inbox_items set resolved = true, read_at = coalesce(read_at, now()) where approval_id = $1 returning id, user_id`,

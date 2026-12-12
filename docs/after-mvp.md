@@ -710,6 +710,53 @@ Still to do:
    listens for.
 9. **Spend velocity** against the workspace's own baseline (EWMA), not only a fixed share of the budget.
 
+## The Conclave plugin once there is a cloud address
+
+The plugin (`plugins/conclave`: the skill plus a local MCP server) works with any Conclave. Each person enters
+their own server's address and an access token in the plugin's settings, so local and self-hosted users keep
+working unchanged. Two things to do when the hosted cloud has its address:
+
+1. **Default address.** Change `userConfig.conclave_url.default` in `.claude-plugin/plugin.json` from
+   `http://localhost:8787` to the cloud address if most people will use the cloud. Local users type their own.
+   Bump `version` there and `VERSION` in `mcp/conclave-mcp.mjs`, rebuild the upload zip, and say in the plugin
+   README which address to use for which install.
+2. **A hosted MCP endpoint.** Serve MCP from the server itself (streamable HTTP, for example `/v1/mcp`), signed
+   in with the same `cnc_` access tokens and their scopes. Claude, Codex and other clients could then add
+   Conclave as a remote connector: no Node, no zip, and it works in cloud sessions, which cannot reach a local
+   server or run the local MCP file. Reuse the MCP server's tool list so both stay identical, and give the
+   endpoint the same route-access rules and audit trail as the API. Later, OAuth for remote connectors so people
+   sign in instead of pasting a token. Keep the local plugin for local installs.
+
+Keep the skill's rule in `CLAUDE.md` ("Keep the Conclave skill and plugin current") for both: the tests check
+the guides and the MCP tools name only routes the server has.
+
+## Python: a module SDK and an API client
+
+Conclave stays TypeScript: one language from the database to the browser, and the workflow format, rules and
+access checks are defined once in `packages/contract`. Python developers join through the protocols instead,
+which a module already talks over HTTP or the bridge, not as an import into the server. Two packages make that
+easy:
+
+1. **Python module SDK** (`conclave-module` on PyPI, source in `sdk/python/module`). A port of
+   `packages/module-sdk`: `define_module(manifest, create)`, the manifest and config-field types (including
+   `choices`), the five ports (model, tool, agent, workflow, knowledge), and `serve_http` speaking the Conclave
+   Module Protocol (`cmp.ts`) with its signed requests (`cmp-auth`), so a Python tool or agent runs in the remote
+   or sidecar dock, and `serve_stdio` for the Local Bridge (`bridge-protocol.ts`, including `instances`).
+   - **Conformance:** a Python `run_conformance` with the same checks as `conformance.ts`. Better still, a test
+     in this repo that starts a sample Python module and runs the TypeScript conformance suite against it, so
+     the two SDKs cannot drift.
+   - Generate the manifest and message types from the TypeScript schemas (JSON Schema, as the skill's
+     reference is), not by hand.
+   - A sample module (a Python tool and a Python agent) and a page in the build guide.
+2. **Python API client** (`conclave` on PyPI, source in `sdk/python/client`) for scripts and notebooks. Token
+   sign-in with `cnc_` tokens, typed methods for the common jobs the MCP server covers (workspaces, task types,
+   estimate, start, follow, trace, inbox, decide, triggers), a generic `request()` for the rest, and RFC 9457
+   errors raised with their detail. Generate it from the route list the skill already builds
+   (`skill-reference.test.ts`) plus the contract types, and add a drift test like the skill's.
+
+Keep both under the `CLAUDE.md` rule for the skill: when routes or the module protocol change, the Python
+packages and their tests change in the same commit. Version them with the server.
+
 ## Appendix: research on agent file handling
 
 Done 2026-12-11 for the files-from-agents plan above. The five raw note files it was written from are in

@@ -810,4 +810,12 @@ create index if not exists outbound_writes_org_at on outbound_writes (org_id, at
 alter table trigger_events add column if not exists echo_of text;
 `,
   },
+  {
+    id: "0019_token_decisions",
+    sql: `
+-- An approval decided with an access token (an agent acting for a person) names that token,
+-- so the history says the agent decided, not the person who owns the token.
+alter table approvals add column if not exists decided_token_id uuid references api_tokens(id) on delete set null;
+`,
+  },
 ];
